@@ -3,7 +3,7 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">탐지 커버리지 매트릭스 (Detection Coverage)</h1>
-    <p class="page-subtitle">MITRE ATT&amp;CK · 내부자 정보유출(Insider) · 로그 모니터링 전술별 히트맵 매트릭스 및 공백(Gap) 분석</p>
+    <p class="page-subtitle">전체 탐지 커버율 현황, 취약·공백 영역 분석 및 MITRE ATT&amp;CK · Insider · 로그 모니터링 히트맵 매트릭스</p>
   </div>
   <div class="page-actions">
     <a href="/rulemaker" class="btn btn-primary">+ Gap 규칙 생성</a>
@@ -12,21 +12,24 @@
 
 <section class="kpi-grid">
   <div class="card kpi-card">
-    <div class="kpi-label"><span>전체 평가 항목</span><span class="pill pill-info">Scope</span></div>
-    <div class="kpi-value">{{$d.TotalTechs}}</div>
+    <div class="kpi-label"><span>전체 커버리지율</span><span class="pill pill-info">Overall</span></div>
+    <div class="kpi-value">{{$d.OverallPct}}%</div>
+    <div class="kpi-meta mono">{{$d.TotalCovered}} / {{$d.TotalTechs}} 항목 탐지</div>
   </div>
   <div class="card kpi-card">
-    <div class="kpi-label"><span>커버 완료 (Covered)</span><span class="pill pill-success">Active</span></div>
+    <div class="kpi-label"><span>단일 커버 (Covered)</span><span class="pill pill-success">Active</span></div>
     <div class="kpi-value">{{$d.CoveredTechs}}</div>
-    <div class="kpi-meta">전체 커버리지 <strong>{{$d.OverallPct}}%</strong></div>
+    <div class="kpi-meta">규칙 1개 매핑됨</div>
   </div>
   <div class="card kpi-card">
-    <div class="kpi-label"><span>중복 탐지 (Overlap)</span><span class="pill pill-warning">2+ Rules</span></div>
+    <div class="kpi-label"><span>중복 방어 (Overlap)</span><span class="pill pill-warning">2+ Rules</span></div>
     <div class="kpi-value">{{$d.OverlapTechs}}</div>
+    <div class="kpi-meta">다중 규칙 교차 탐지</div>
   </div>
   <div class="card kpi-card">
-    <div class="kpi-label"><span>미탐지 공백 (Candidate Gaps)</span><span class="pill pill-critical">Gap</span></div>
+    <div class="kpi-label"><span>미탐지 공백 (Gaps)</span><span class="pill pill-critical">Gap</span></div>
     <div class="kpi-value">{{$d.GapTechs}}</div>
+    <div class="kpi-meta">{{if gt $d.BlindSpotLogCount 0}}<span class="text-critical">사각지대 로그 {{$d.BlindSpotLogCount}}건 포함</span>{{else}}신규 규칙 생성 권고{{end}}</div>
   </div>
 </section>
 
@@ -34,22 +37,137 @@
 {{$ovlPct := percent $d.OverlapTechs $d.TotalTechs}}
 {{$gapPct := percent $d.GapTechs $d.TotalTechs}}
 <div class="card coverage-overview-card">
-  <div class="card-body">
-    <div class="coverage-legend-bar">
-      <div style="font-weight:700;font-size:13px;">전체 탐지 커버리지 분포 ({{$d.OverallPct}}%)</div>
-      <div class="coverage-legend-items">
-        <span><span class="coverage-swatch" style="background:var(--success);"></span>Covered ({{$d.CoveredTechs}})</span>
-        <span><span class="coverage-swatch" style="background:var(--warning);"></span>Overlap ({{$d.OverlapTechs}})</span>
-        <span><span class="coverage-swatch" style="background:var(--critical);"></span>Gap 미탐지 ({{$d.GapTechs}})</span>
-      </div>
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">전체 탐지 커버리지 현황 (Overall Coverage Posture)</h2>
+      <div class="card-subtitle">MITRE ATT&amp;CK · 내부자 정보유출 · 로그 모니터링 전체 {{$d.TotalTechs}}개 평가 항목 기준</div>
     </div>
-    <div class="coverage-progress-track" aria-label="Coverage Distribution">
-      <div class="coverage-seg-covered" style="width:{{$covPct}}%;"></div>
-      <div class="coverage-seg-overlap" style="width:{{$ovlPct}}%;"></div>
-      <div class="coverage-seg-gap" style="width:{{$gapPct}}%;"></div>
+    {{if gt $d.BlindSpotLogCount 0}}
+    <span class="pill pill-critical">로그 유입 중 미탐지 사각지대 {{$d.BlindSpotLogCount}}개</span>
+    {{end}}
+  </div>
+  <div class="card-body">
+    <div class="coverage-posture-grid">
+      <div class="coverage-ring-box">
+        <div class="coverage-ring-wrap">
+          <svg class="coverage-ring" viewBox="0 0 108 108" role="img" aria-label="Overall coverage {{$d.OverallPct}}%">
+            <circle cx="54" cy="54" r="44" fill="none" stroke="var(--border-subtle)" stroke-width="10" pathLength="100"></circle>
+            <circle cx="54" cy="54" r="44" fill="none" stroke="var(--success)" stroke-width="10" pathLength="100"
+              stroke-dasharray="{{$d.OverallPct}} 100" stroke-linecap="round" transform="rotate(-90 54 54)"></circle>
+          </svg>
+          <div class="coverage-ring-label">
+            <span class="coverage-ring-pct mono tabular">{{$d.OverallPct}}%</span>
+            <span class="coverage-ring-sub mono">{{$d.TotalCovered}}/{{$d.TotalTechs}}</span>
+          </div>
+        </div>
+        <div class="coverage-legend-items" style="justify-content:center;">
+          <span><span class="coverage-swatch" style="background:var(--success);"></span>Covered {{$d.CoveredTechs}}</span>
+          <span><span class="coverage-swatch" style="background:var(--warning);"></span>Overlap {{$d.OverlapTechs}}</span>
+          <span><span class="coverage-swatch" style="background:var(--critical);"></span>Gap {{$d.GapTechs}}</span>
+        </div>
+      </div>
+
+      <div>
+        <div style="margin-bottom:14px;">
+          <div class="coverage-legend-bar" style="margin-bottom:6px;">
+            <span style="font-size:12.5px;font-weight:700;">전체 커버 vs 공백 비율</span>
+            <span class="mono text-secondary" style="font-size:12px;">커버 {{$d.TotalCovered}}건 ({{$d.OverallPct}}%) · 부족 {{$d.GapTechs}}건 ({{$gapPct}}%)</span>
+          </div>
+          <div class="coverage-progress-track" aria-label="Coverage Distribution">
+            <div class="coverage-seg-covered" style="width:{{$covPct}}%;"></div>
+            <div class="coverage-seg-overlap" style="width:{{$ovlPct}}%;"></div>
+            <div class="coverage-seg-gap" style="width:{{$gapPct}}%;"></div>
+          </div>
+        </div>
+
+        <div class="matrix-bar-list">
+          {{range $d.Matrices}}
+          <div class="matrix-bar-item">
+            <div class="matrix-bar-head">
+              <span style="font-weight:600;">{{.Title}}</span>
+              <span class="mono text-secondary">{{add .Covered .Overlap}}/{{.Total}} ({{.CoveredPct}}%) · 부족 {{.Candidate}}건</span>
+            </div>
+            <div class="matrix-bar-track">
+              <div class="matrix-bar-fill {{if ge .CoveredPct 70}}fill-good{{else if ge .CoveredPct 30}}fill-warn{{else}}fill-bad{{end}}" style="width:{{.CoveredPct}}%;"></div>
+            </div>
+          </div>
+          {{end}}
+        </div>
+      </div>
     </div>
   </div>
 </div>
+
+<section class="grid-2" style="margin-bottom:18px;">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">현재 부족한 전술·영역 (Weakest Areas)</h2>
+        <div class="card-subtitle">커버율이 낮고 공백이 많은 영역부터 우선 정렬</div>
+      </div>
+      <span class="pill pill-warning">{{len $d.WeakAreas}}개 영역</span>
+    </div>
+    <div class="card-body">
+      {{if $d.WeakAreas}}
+      <div class="weak-area-list">
+        {{range $d.WeakAreas}}
+        <div class="weak-area-row">
+          <div class="matrix-bar-head" style="margin-bottom:6px;">
+            <div>
+              <span style="font-weight:700;">{{.AreaName}}</span>
+              <span class="tag" style="margin-left:6px;font-size:11px;">{{.MatrixTitle}}</span>
+            </div>
+            <div class="mono" style="font-size:12px;">
+              <span>{{.Covered}}/{{.Total}} ({{.CoveredPct}}%)</span>
+              <span class="text-critical" style="margin-left:6px;font-weight:700;">-{{.GapCount}} 공백</span>
+            </div>
+          </div>
+          <div class="matrix-bar-track" style="height:6px;">
+            <div class="matrix-bar-fill {{if eq .CoveredPct 0}}fill-bad{{else if lt .CoveredPct 50}}fill-warn{{else}}fill-good{{end}}" style="width:{{.CoveredPct}}%;"></div>
+          </div>
+        </div>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="empty-state">모든 전술·영역이 100% 커버되고 있습니다.</div>
+      {{end}}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">미탐지 공백 및 우선 보완 항목 (Priority Gaps)</h2>
+        <div class="card-subtitle">실시간 로그가 유입되지만 규칙이 없는 사각지대 및 미탐지 기법</div>
+      </div>
+      <span class="pill pill-critical">{{len $d.PriorityGaps}}건 부족</span>
+    </div>
+    <div class="card-body">
+      {{if $d.PriorityGaps}}
+      <div class="gap-item-list">
+        {{range $d.PriorityGaps}}
+        <div class="gap-item-row">
+          <div class="gap-item-main">
+            <div class="gap-item-head">
+              <span class="pill {{sevClass .Priority}}" style="font-size:10.5px;">{{upper .Priority}}</span>
+              <span class="mono" style="font-weight:700;">{{.TechniqueID}}</span>
+              <span style="font-weight:600;font-size:12.5px;">{{.TechniqueName}}</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-secondary);">
+              <span class="tag" style="font-size:10.5px;">{{.MatrixTitle}}</span>
+              <span style="margin-left:4px;">{{.Reason}}</span>
+            </div>
+          </div>
+          <a href="/rulemaker?intent={{.Intent}}" class="matrix-gap-cta">+ 규칙 생성</a>
+        </div>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="empty-state">미탐지 공백 항목이 없습니다.</div>
+      {{end}}
+    </div>
+  </div>
+</section>
 
 <div class="card" data-tabs>
   <div class="tabs-bar">

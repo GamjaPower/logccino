@@ -163,14 +163,19 @@ func TestRendererAllPages(t *testing.T) {
 			data: PageData{
 				Title: "Coverage", ActiveNav: "coverage",
 				Data: CoverageView{
-					TotalTechs: 1, CoveredTechs: 1, OverallPct: 100,
+					TotalTechs: 2, CoveredTechs: 1, TotalCovered: 1, GapTechs: 1, OverallPct: 50, BlindSpotLogCount: 1,
+					WeakAreas:    []CoverageWeakArea{{MatrixKey: "attack", MatrixTitle: "MITRE ATT&CK", AreaName: "Command and Control", Covered: 0, Total: 1, GapCount: 1, CoveredPct: 0}},
+					PriorityGaps: []CoverageGapItem{{MatrixKey: "attack", MatrixTitle: "MITRE ATT&CK", Tactic: "Command and Control", TechniqueID: "T1105", TechniqueName: "Ingress Tool Transfer", Reason: "전술 커버율 0% (전면 공백)", Priority: "high", Intent: "T1105"}},
 					Matrices: []MatrixSummary{{
-						Key: "attack", Title: "MITRE ATT&CK", Total: 1, Covered: 1, CoveredPct: 100,
-						Columns: []MatrixTacticColumn{{
-							Name: "Exfiltration", Total: 1, Covered: 1, CoveredPct: 100,
-							Cells: []coverage.MatrixCell{{TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Tactic: "Exfiltration", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Status: coverage.StatusCovered}},
+						Key: "attack", Title: "MITRE ATT&CK", Total: 2, Covered: 1, Candidate: 1, CoveredPct: 50,
+						Columns: []MatrixTacticColumn{
+							{Name: "Exfiltration", Total: 1, Covered: 1, CoveredPct: 100, Cells: []coverage.MatrixCell{{TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Tactic: "Exfiltration", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Status: coverage.StatusCovered}}},
+							{Name: "Command and Control", Total: 1, Covered: 0, CoveredPct: 0, Cells: []coverage.MatrixCell{{TechniqueID: "T1105", TechniqueName: "Ingress Tool Transfer", Tactic: "Command and Control", RuleCount: 0, Status: coverage.StatusCandidate}}},
+						},
+						Result: &coverage.MatrixResult{Name: "MITRE", Cells: []coverage.MatrixCell{
+							{TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Tactic: "Exfiltration", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Status: coverage.StatusCovered},
+							{TechniqueID: "T1105", TechniqueName: "Ingress Tool Transfer", Tactic: "Command and Control", RuleCount: 0, Status: coverage.StatusCandidate},
 						}},
-						Result: &coverage.MatrixResult{Name: "MITRE", Cells: []coverage.MatrixCell{{TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Tactic: "Exfiltration", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Status: coverage.StatusCovered}}},
 					}},
 				},
 			},

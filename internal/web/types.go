@@ -253,14 +253,42 @@ type RuleMakerView struct {
 	PrefillIntent string
 }
 
+// CoverageWeakArea summarizes a tactic or log source domain with partial or zero coverage.
+type CoverageWeakArea struct {
+	MatrixKey   string
+	MatrixTitle string
+	AreaName    string
+	Covered     int
+	Total       int
+	GapCount    int
+	CoveredPct  int
+}
+
+// CoverageGapItem highlights one specific missing technique or unmonitored log source.
+type CoverageGapItem struct {
+	MatrixKey     string
+	MatrixTitle   string
+	Tactic        string
+	TechniqueID   string
+	TechniqueName string
+	Reason        string
+	Priority      string // critical, high, medium
+	Intent        string
+}
+
 // CoverageView holds detection coverage matrices.
 type CoverageView struct {
-	Matrices     []MatrixSummary
-	TotalTechs   int
-	CoveredTechs int
-	OverlapTechs int
-	GapTechs     int
-	OverallPct   int
+	Matrices          []MatrixSummary
+	TotalTechs        int
+	CoveredTechs      int
+	OverlapTechs      int
+	TotalCovered      int
+	GapTechs          int
+	OverallPct        int
+	ActiveLogSources  int
+	BlindSpotLogCount int
+	WeakAreas         []CoverageWeakArea
+	PriorityGaps      []CoverageGapItem
 }
 
 // RedTeamView holds the Red Team vulnerability intake view.

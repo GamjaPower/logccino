@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1493,10 +1494,116 @@ func (s *Server) handleCoverageView(w http.ResponseWriter, r *http.Request) {
 		view.OverlapTechs += ms.Overlap
 		view.GapTechs += ms.Candidate
 		view.Matrices = append(view.Matrices, ms)
+
+		tacticPct := make(map[string]int, len(ms.Columns))
+		for _, col := range ms.Columns {
+			tacticPct[col.Name] = col.CoveredPct
+			if o.key != "logmon" && col.Covered < col.Total {
+				view.WeakAreas = append(view.WeakAreas, web.CoverageWeakArea{
+					MatrixKey:   o.key,
+					MatrixTitle: o.title,
+					AreaName:    col.Name,
+					Covered:     col.Covered,
+					Total:       col.Total,
+					GapCount:    col.Total - col.Covered,
+					CoveredPct:  col.CoveredPct,
+				})
+			}
+		}
+
+		if o.key == "logmon" {
+			if ms.Candidate > 0 {
+				view.WeakAreas = append(view.WeakAreas, web.CoverageWeakArea{
+					MatrixKey:   o.key,
+					MatrixTitle: o.title,
+					AreaName:    "미탐지 로그 소스",
+					Covered:     ms.Covered + ms.Overlap,
+					Total:       ms.Total,
+					GapCount:    ms.Candidate,
+					CoveredPct:  ms.CoveredPct,
+				})
+			}
+			for _, c := range m.Cells {
+				if c.DataActive {
+					view.ActiveLogSources++
+				}
+				if c.RuleCount == 0 {
+					if c.DataActive {
+						view.BlindSpotLogCount++
+						view.PriorityGaps = append(view.PriorityGaps, web.CoverageGapItem{
+							MatrixKey:     o.key,
+							MatrixTitle:   o.title,
+							Tactic:        "Log Source Blind Spot",
+							TechniqueID:   "index=" + c.TechniqueID,
+							TechniqueName: c.TechniqueName,
+							Reason:        fmt.Sprintf("24h %d건 유입 중 · 규칙 없음 (사각지대)", c.EventCount),
+							Priority:      "critical",
+							Intent:        fmt.Sprintf("Splunk index=%s에서 최근 24시간 %d건의 이벤트가 유입되고 있으나 탐지 규칙이 없습니다. 핵심 보안 위협 탐지 규칙을 생성해 줘.", c.TechniqueID, c.EventCount),
+						})
+					} else {
+						view.PriorityGaps = append(view.PriorityGaps, web.CoverageGapItem{
+							MatrixKey:     o.key,
+							MatrixTitle:   o.title,
+							Tactic:        c.Tactic,
+							TechniqueID:   "index=" + c.TechniqueID,
+							TechniqueName: c.TechniqueName,
+							Reason:        "로그 미수집 및 규칙 없음",
+							Priority:      "medium",
+							Intent:        fmt.Sprintf("Splunk index=%s 로그 소스 기반 보안 탐지 규칙을 생성해 줘.", c.TechniqueID),
+						})
+					}
+				}
+			}
+		} else {
+			for _, c := range m.Cells {
+				if c.Status != coverage.StatusCandidate {
+					continue
+				}
+				prio := "medium"
+				reason := "부분 공백 (추가 탐지 필요)"
+				if tacticPct[c.Tactic] == 0 {
+					prio = "high"
+					reason = "전술 커버율 0% (전면 공백)"
+				}
+				view.PriorityGaps = append(view.PriorityGaps, web.CoverageGapItem{
+					MatrixKey:     o.key,
+					MatrixTitle:   o.title,
+					Tactic:        c.Tactic,
+					TechniqueID:   c.TechniqueID,
+					TechniqueName: c.TechniqueName,
+					Reason:        reason,
+					Priority:      prio,
+					Intent:        fmt.Sprintf("%s (%s, 전술: %s) 위협 행위를 탐지하는 규칙을 생성해 줘.", c.TechniqueID, c.TechniqueName, c.Tactic),
+				})
+			}
+		}
 	}
+	view.TotalCovered = view.CoveredTechs + view.OverlapTechs
 	if view.TotalTechs > 0 {
-		view.OverallPct = int(float64(view.CoveredTechs+view.OverlapTechs)/float64(view.TotalTechs)*100 + 0.5)
+		view.OverallPct = int(float64(view.TotalCovered)/float64(view.TotalTechs)*100 + 0.5)
 	}
+
+	sort.Slice(view.WeakAreas, func(i, j int) bool {
+		if view.WeakAreas[i].CoveredPct != view.WeakAreas[j].CoveredPct {
+			return view.WeakAreas[i].CoveredPct < view.WeakAreas[j].CoveredPct
+		}
+		if view.WeakAreas[i].GapCount != view.WeakAreas[j].GapCount {
+			return view.WeakAreas[i].GapCount > view.WeakAreas[j].GapCount
+		}
+		return view.WeakAreas[i].AreaName < view.WeakAreas[j].AreaName
+	})
+
+	prioRank := map[string]int{"critical": 0, "high": 1, "medium": 2}
+	sort.Slice(view.PriorityGaps, func(i, j int) bool {
+		ri, rj := prioRank[view.PriorityGaps[i].Priority], prioRank[view.PriorityGaps[j].Priority]
+		if ri != rj {
+			return ri < rj
+		}
+		if view.PriorityGaps[i].MatrixKey != view.PriorityGaps[j].MatrixKey {
+			return view.PriorityGaps[i].MatrixKey < view.PriorityGaps[j].MatrixKey
+		}
+		return view.PriorityGaps[i].TechniqueID < view.PriorityGaps[j].TechniqueID
+	})
 
 	pd := s.basePageData(r.Context(), "커버리지 매트릭스", "Security Posture", "coverage", []web.Breadcrumb{
 		{Label: "Security Posture"},
