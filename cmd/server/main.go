@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"logccino/internal/agent"
 	"logccino/internal/alerts"
 	"logccino/internal/assist"
 	"logccino/internal/auth"
@@ -31,8 +32,10 @@ import (
 	"logccino/internal/datagen"
 	"logccino/internal/dlp"
 	"logccino/internal/llm"
+	"logccino/internal/mcp"
 	"logccino/internal/metrics"
 	"logccino/internal/rulemaker"
+	"logccino/internal/skills"
 	"logccino/internal/splunk"
 	"logccino/internal/store"
 	"logccino/internal/triage/collector"
@@ -63,6 +66,10 @@ type Server struct {
 	datagenSched    *datagen.Scheduler
 	exfilDetector   *dlp.ExfilDetector
 	gitMgr          *gitrepo.Manager
+	skillReg        *skills.Registry
+	mcpReg          *mcp.Registry
+	agentReg        *agent.Registry
+	orchestrator    *agent.Orchestrator
 	activeRulesPath string
 }
 
@@ -234,6 +241,20 @@ func main() {
 	exfilDetector := dlp.NewDetector(cfg, spClient, activeRulesPath)
 	authMgr := auth.New(cfg.AppAuthEnabled, cfg.AppAdminUser, cfg.AppAdminPassword, cfg.AppSessionKey)
 
+	skillReg := skills.NewRegistry(st)
+	if err := skillReg.SeedDefaults(); err != nil {
+		log.Printf("[WARN] Skill seed warning: %v", err)
+	}
+	mcpReg := mcp.NewRegistry(st)
+	agentReg := agent.NewRegistry(st)
+	if err := agentReg.SeedDefaults(); err != nil {
+		log.Printf("[WARN] Subagent seed warning: %v", err)
+	}
+	orch := agent.NewOrchestrator(llmCli, st, skillReg, mcpReg, agentReg, cfg.LLMRedactFields)
+	tEngine.SetOrchestrator(orch)
+	rmEngine.SetOrchestrator(orch)
+	asEngine.SetOrchestrator(orch)
+
 	sched := datagen.NewScheduler(cfg)
 	// PostRunHook: 일일 데이터 생성 직후 정보유출 탐지 스캔 자동 실행 및 즉시 트리아지 연계
 	sched.SetPostRunHook(func(ctx context.Context) {
@@ -293,6 +314,10 @@ func main() {
 		datagenSched:    sched,
 		exfilDetector:   exfilDetector,
 		gitMgr:          gitMgr,
+		skillReg:        skillReg,
+		mcpReg:          mcpReg,
+		agentReg:        agentReg,
+		orchestrator:    orch,
 		activeRulesPath: activeRulesPath,
 	}
 
@@ -396,6 +421,20 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("GET /redteam", s.handleRedTeamView)
 	s.mux.HandleFunc("POST /redteam/submit", s.handleRedTeamSubmit)
 	s.mux.HandleFunc("GET /settings/prompts", s.handlePromptsView)
+	s.mux.HandleFunc("GET /settings/skills", s.handleSkillsView)
+	s.mux.HandleFunc("POST /settings/skills/create", s.handleSkillCreate)
+	s.mux.HandleFunc("POST /settings/skills/{id}/toggle", s.handleSkillToggle)
+	s.mux.HandleFunc("POST /settings/skills/{id}/delete", s.handleSkillDelete)
+	s.mux.HandleFunc("GET /settings/mcp", s.handleMCPView)
+	s.mux.HandleFunc("POST /settings/mcp/create", s.handleMCPCreate)
+	s.mux.HandleFunc("POST /settings/mcp/{id}/test", s.handleMCPTest)
+	s.mux.HandleFunc("POST /settings/mcp/{id}/toggle", s.handleMCPToggle)
+	s.mux.HandleFunc("POST /settings/mcp/{id}/delete", s.handleMCPDelete)
+	s.mux.HandleFunc("GET /settings/agents", s.handleAgentsView)
+	s.mux.HandleFunc("POST /settings/agents/create", s.handleAgentCreate)
+	s.mux.HandleFunc("POST /settings/agents/{id}/toggle", s.handleAgentToggle)
+	s.mux.HandleFunc("POST /settings/agents/{id}/delete", s.handleAgentDelete)
+	s.mux.HandleFunc("POST /settings/agents/{id}/test", s.handleAgentTest)
 
 	// API
 	s.mux.HandleFunc("GET /api/status", s.handleReadyz)
@@ -407,6 +446,17 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("POST /api/dlp/scan", s.handleDLPScan)
 	s.mux.HandleFunc("GET /api/dac/git/status", s.handleDACGitStatus)
 	s.mux.HandleFunc("POST /api/dac/git/sync", s.handleDACGitSync)
+	s.mux.HandleFunc("GET /api/skills", s.handleSkillsAPIList)
+	s.mux.HandleFunc("POST /api/skills", s.handleSkillsAPICreate)
+	s.mux.HandleFunc("DELETE /api/skills/{id}", s.handleSkillsAPIDelete)
+	s.mux.HandleFunc("GET /api/mcp/servers", s.handleMCPAPIList)
+	s.mux.HandleFunc("POST /api/mcp/servers", s.handleMCPAPICreate)
+	s.mux.HandleFunc("POST /api/mcp/servers/{id}/test", s.handleMCPAPITest)
+	s.mux.HandleFunc("DELETE /api/mcp/servers/{id}", s.handleMCPAPIDelete)
+	s.mux.HandleFunc("GET /api/agents", s.handleAgentsAPIList)
+	s.mux.HandleFunc("POST /api/agents", s.handleAgentsAPICreate)
+	s.mux.HandleFunc("DELETE /api/agents/{id}", s.handleAgentsAPIDelete)
+	s.mux.HandleFunc("GET /api/agents/runs", s.handleAgentRunsAPI)
 }
 
 func (s *Server) startDACGitSyncLoop() {
@@ -1503,6 +1553,356 @@ func (s *Server) handlePromptsView(w http.ResponseWriter, r *http.Request) {
 	})
 	pd.Data = view
 	s.renderer.Render(w, "prompts", pd)
+}
+
+// ----------------------------------------------------------------------------
+// Dynamic Skills, MCP Servers, and Subagents Management Handlers
+// ----------------------------------------------------------------------------
+
+func (s *Server) renderSkillsPage(w http.ResponseWriter, r *http.Request, errMsg string) {
+	items, _ := s.skillReg.List(false)
+	pd := s.basePageData(r.Context(), "스킬 관리", "Administration", "skills", []web.Breadcrumb{
+		{Label: "Administration"},
+		{Label: "스킬 관리 (Skills)"},
+	})
+	pd.Data = web.SkillsView{Items: items, Error: errMsg}
+	s.renderer.Render(w, "skills", pd)
+}
+
+func (s *Server) handleSkillsView(w http.ResponseWriter, r *http.Request) {
+	s.renderSkillsPage(w, r, "")
+}
+
+func (s *Server) handleSkillCreate(w http.ResponseWriter, r *http.Request) {
+	_, err := s.skillReg.Create(skills.Skill{
+		Name:         r.FormValue("name"),
+		Title:        r.FormValue("title"),
+		Description:  r.FormValue("description"),
+		Category:     r.FormValue("category"),
+		Instructions: r.FormValue("instructions"),
+		Version:      "v1",
+		Enabled:      true,
+	})
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		s.renderSkillsPage(w, r, fmt.Sprintf("스킬 등록 오류: %v", err))
+		return
+	}
+	http.Redirect(w, r, "/settings/skills", http.StatusSeeOther)
+}
+
+func (s *Server) handleSkillToggle(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	enabled := r.FormValue("enabled") == "true"
+	_ = s.skillReg.Toggle(id, enabled)
+	http.Redirect(w, r, "/settings/skills", http.StatusSeeOther)
+}
+
+func (s *Server) handleSkillDelete(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	_ = s.skillReg.Delete(id)
+	http.Redirect(w, r, "/settings/skills", http.StatusSeeOther)
+}
+
+func (s *Server) renderMCPPage(w http.ResponseWriter, r *http.Request, infoMsg, errMsg string) {
+	items, _ := s.mcpReg.List(false)
+	pd := s.basePageData(r.Context(), "MCP 서버 관리", "Administration", "mcp", []web.Breadcrumb{
+		{Label: "Administration"},
+		{Label: "MCP 서버 관리"},
+	})
+	pd.Data = web.MCPServersView{Items: items, Info: infoMsg, Error: errMsg}
+	s.renderer.Render(w, "mcp", pd)
+}
+
+func (s *Server) handleMCPView(w http.ResponseWriter, r *http.Request) {
+	s.renderMCPPage(w, r, "", "")
+}
+
+func (s *Server) handleMCPCreate(w http.ResponseWriter, r *http.Request) {
+	var args []string
+	if rawArgs := strings.TrimSpace(r.FormValue("args")); rawArgs != "" {
+		args = strings.Fields(rawArgs)
+	}
+	_, err := s.mcpReg.Create(mcp.Server{
+		Name:        r.FormValue("name"),
+		Description: r.FormValue("description"),
+		Transport:   r.FormValue("transport"),
+		Endpoint:    r.FormValue("endpoint"),
+		Args:        args,
+		AuthHeader:  r.FormValue("auth_header"),
+		TimeoutSec:  15,
+		Enabled:     true,
+	})
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		s.renderMCPPage(w, r, "", fmt.Sprintf("MCP 서버 등록 오류: %v", err))
+		return
+	}
+	http.Redirect(w, r, "/settings/mcp", http.StatusSeeOther)
+}
+
+func (s *Server) handleMCPTest(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	tCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	tools, err := s.mcpReg.TestAndDiscover(tCtx, id)
+	if err != nil {
+		s.renderMCPPage(w, r, "", fmt.Sprintf("MCP 연결·탐색 실패: %v", err))
+		return
+	}
+	s.renderMCPPage(w, r, fmt.Sprintf("MCP 서버 연결 성공 — %d개 도구 탐색 완료", len(tools)), "")
+}
+
+func (s *Server) handleMCPToggle(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	enabled := r.FormValue("enabled") == "true"
+	_ = s.mcpReg.Toggle(id, enabled)
+	http.Redirect(w, r, "/settings/mcp", http.StatusSeeOther)
+}
+
+func (s *Server) handleMCPDelete(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	_ = s.mcpReg.Delete(id)
+	http.Redirect(w, r, "/settings/mcp", http.StatusSeeOther)
+}
+
+func (s *Server) renderAgentsPage(w http.ResponseWriter, r *http.Request, view web.SubagentsView) {
+	view.Items, _ = s.agentReg.List(false)
+	view.Runs, _ = s.agentReg.ListRuns(25)
+	pd := s.basePageData(r.Context(), "서브에이전트 관리", "Administration", "agents", []web.Breadcrumb{
+		{Label: "Administration"},
+		{Label: "서브에이전트 관리"},
+	})
+	pd.Data = view
+	s.renderer.Render(w, "agents", pd)
+}
+
+func (s *Server) handleAgentsView(w http.ResponseWriter, r *http.Request) {
+	s.renderAgentsPage(w, r, web.SubagentsView{})
+}
+
+func (s *Server) handleAgentCreate(w http.ResponseWriter, r *http.Request) {
+	maxSteps, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_steps")))
+	_, err := s.agentReg.Create(agent.Subagent{
+		Name:              r.FormValue("name"),
+		Role:              r.FormValue("role"),
+		Description:       r.FormValue("description"),
+		SystemPrompt:      r.FormValue("system_prompt"),
+		Model:             r.FormValue("model"),
+		AllowedSkills:     r.FormValue("allowed_skills"),
+		AllowedMCPServers: r.FormValue("allowed_mcp_servers"),
+		MaxSteps:          maxSteps,
+		Enabled:           true,
+	})
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		s.renderAgentsPage(w, r, web.SubagentsView{Error: fmt.Sprintf("서브에이전트 등록 오류: %v", err)})
+		return
+	}
+	http.Redirect(w, r, "/settings/agents", http.StatusSeeOther)
+}
+
+func (s *Server) handleAgentToggle(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	enabled := r.FormValue("enabled") == "true"
+	_ = s.agentReg.Toggle(id, enabled)
+	http.Redirect(w, r, "/settings/agents", http.StatusSeeOther)
+}
+
+func (s *Server) handleAgentDelete(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	_ = s.agentReg.Delete(id)
+	http.Redirect(w, r, "/settings/agents", http.StatusSeeOther)
+}
+
+func (s *Server) handleAgentTest(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	task := strings.TrimSpace(r.FormValue("task"))
+	sa, err := s.agentReg.GetByID(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	tCtx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	out, traces, err := s.orchestrator.TestSubagent(tCtx, id, task)
+	if err != nil {
+		s.renderAgentsPage(w, r, web.SubagentsView{Error: fmt.Sprintf("서브에이전트 테스트 실패 (%s): %v", sa.Name, err)})
+		return
+	}
+	s.renderAgentsPage(w, r, web.SubagentsView{
+		TestTarget: sa.Name,
+		TestOutput: out,
+		TestTraces: traces,
+	})
+}
+
+func (s *Server) handleSkillsAPIList(w http.ResponseWriter, r *http.Request) {
+	items, err := s.skillReg.List(false)
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+func (s *Server) handleSkillsAPICreate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	var req skills.Skill
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	req.Enabled = true
+	created, err := s.skillReg.Create(req)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(created)
+}
+
+func (s *Server) handleSkillsAPIDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid skill id", http.StatusBadRequest)
+		return
+	}
+	_ = s.skillReg.Delete(id)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"deleted": id})
+}
+
+func (s *Server) handleMCPAPIList(w http.ResponseWriter, r *http.Request) {
+	items, err := s.mcpReg.List(false)
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+func (s *Server) handleMCPAPICreate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	var body struct {
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Transport   string   `json:"transport"`
+		Endpoint    string   `json:"endpoint"`
+		Args        []string `json:"args"`
+		AuthHeader  string   `json:"auth_header"`
+		TimeoutSec  int      `json:"timeout_sec"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	created, err := s.mcpReg.Create(mcp.Server{
+		Name:        body.Name,
+		Description: body.Description,
+		Transport:   body.Transport,
+		Endpoint:    body.Endpoint,
+		Args:        body.Args,
+		AuthHeader:  body.AuthHeader,
+		TimeoutSec:  body.TimeoutSec,
+		Enabled:     true,
+	})
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(created)
+}
+
+func (s *Server) handleMCPAPITest(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid server id", http.StatusBadRequest)
+		return
+	}
+	tCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	tools, err := s.mcpReg.TestAndDiscover(tCtx, id)
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "tools": tools})
+}
+
+func (s *Server) handleMCPAPIDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid server id", http.StatusBadRequest)
+		return
+	}
+	_ = s.mcpReg.Delete(id)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"deleted": id})
+}
+
+func (s *Server) handleAgentsAPIList(w http.ResponseWriter, r *http.Request) {
+	items, err := s.agentReg.List(false)
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+func (s *Server) handleAgentsAPICreate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	var req agent.Subagent
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	req.Enabled = true
+	created, err := s.agentReg.Create(req)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(created)
+}
+
+func (s *Server) handleAgentsAPIDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid subagent id", http.StatusBadRequest)
+		return
+	}
+	_ = s.agentReg.Delete(id)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"deleted": id})
+}
+
+func (s *Server) handleAgentRunsAPI(w http.ResponseWriter, r *http.Request) {
+	runs, err := s.agentReg.ListRuns(50)
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(runs)
 }
 
 func (s *Server) handleTicketsAPI(w http.ResponseWriter, r *http.Request) {

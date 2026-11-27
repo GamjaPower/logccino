@@ -71,6 +71,12 @@
     </div>
   </div>
   <div class="card-body">
+    {{if $d.Result.ToolTrace}}
+    <div style="margin-bottom:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <span class="text-muted" style="font-size:12px;">동적 호출 이력:</span>
+      {{range $d.Result.ToolTrace}}<span class="pill pill-info mono" style="font-size:11px;">{{.}}</span>{{end}}
+    </div>
+    {{end}}
     {{renderMarkdown $d.Result.Analysis}}
   </div>
 </div>

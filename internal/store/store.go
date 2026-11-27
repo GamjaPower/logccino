@@ -171,6 +171,63 @@ func (s *Store) migrate() error {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);`,
+		`CREATE TABLE IF NOT EXISTS skills (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT UNIQUE NOT NULL,
+			title TEXT NOT NULL,
+			description TEXT NOT NULL,
+			category TEXT NOT NULL DEFAULT 'general',
+			instructions TEXT NOT NULL,
+			tags TEXT DEFAULT '',
+			version TEXT NOT NULL DEFAULT 'v1',
+			enabled BOOLEAN NOT NULL DEFAULT 1,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);`,
+		`CREATE TABLE IF NOT EXISTS mcp_servers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT UNIQUE NOT NULL,
+			description TEXT DEFAULT '',
+			transport TEXT NOT NULL DEFAULT 'http',
+			endpoint TEXT NOT NULL,
+			args_json TEXT DEFAULT '[]',
+			auth_header TEXT DEFAULT '',
+			timeout_sec INTEGER NOT NULL DEFAULT 15,
+			enabled BOOLEAN NOT NULL DEFAULT 1,
+			tools_cache_json TEXT DEFAULT '[]',
+			last_status TEXT NOT NULL DEFAULT 'untested',
+			last_error TEXT DEFAULT '',
+			last_checked_at DATETIME,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);`,
+		`CREATE TABLE IF NOT EXISTS subagents (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT UNIQUE NOT NULL,
+			role TEXT NOT NULL,
+			description TEXT NOT NULL,
+			system_prompt TEXT NOT NULL,
+			model TEXT DEFAULT '',
+			allowed_skills TEXT DEFAULT '*',
+			allowed_mcp_servers TEXT DEFAULT '*',
+			max_steps INTEGER NOT NULL DEFAULT 4,
+			enabled BOOLEAN NOT NULL DEFAULT 1,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);`,
+		`CREATE TABLE IF NOT EXISTS agent_runs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			parent_role TEXT NOT NULL,
+			ticket_id INTEGER DEFAULT 0,
+			agent_name TEXT NOT NULL,
+			action_type TEXT NOT NULL,
+			target_name TEXT NOT NULL,
+			input_summary TEXT DEFAULT '',
+			output_summary TEXT DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'ok',
+			latency_ms INTEGER DEFAULT 0,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);`,
 	}
 
 	for _, q := range queries {

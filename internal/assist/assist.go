@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"logccino/internal/agent"
 	"logccino/internal/llm"
 	"logccino/internal/llm/redact"
 	"logccino/internal/prompts"
@@ -17,12 +18,14 @@ type AssistResponse struct {
 	Analysis     string             `json:"analysis"`
 	RedactedText string             `json:"redacted_text"`
 	Model        string             `json:"model"`
+	ToolTrace    []string           `json:"tool_trace,omitempty"`
 }
 
 type AssistEngine struct {
 	llmCli       llm.Client
 	model        string
 	store        *store.Store
+	orchestrator *agent.Orchestrator
 	redactFields []string
 }
 
@@ -46,6 +49,11 @@ func (ae *AssistEngine) SetRedactFields(fields []string) {
 	}
 }
 
+// SetOrchestrator attaches the dynamic skill/MCP/subagent orchestrator.
+func (ae *AssistEngine) SetOrchestrator(o *agent.Orchestrator) {
+	ae.orchestrator = o
+}
+
 const defaultAssistFallback = `You are a Senior Threat Intelligence Analyst assisting a SOC analyst in decoding and interpreting complex, obfuscated, or suspicious command lines.
 STRICT RULE: Every single sentence MUST start with [확인], [추정], or [미확인].`
 
@@ -60,11 +68,40 @@ func (ae *AssistEngine) Analyze(ctx context.Context, inputCommand string, splitM
 	systemPrompt, promptVer := prompts.Load("assist_v1.md", defaultAssistFallback)
 	userPrompt := fmt.Sprintf("Command Line to analyze:\n```powershell\n%s\n```", redactedText)
 
-	start := time.Now()
-	resp, usage, err := ae.llmCli.Chat(ctx, []llm.Message{
+	msgs := []llm.Message{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: userPrompt},
-	}, nil, nil)
+	}
+
+	start := time.Now()
+	var resp llm.Response
+	var usage llm.Usage
+	var toolTrace []string
+	var err error
+	if ae.orchestrator != nil {
+		var runRes *agent.RunResult
+		runRes, err = ae.orchestrator.Run(ctx, agent.RunRequest{
+			ParentRole:     "assist",
+			TicketID:       0,
+			ModelOverride:  ae.model,
+			Messages:       msgs,
+			MaxSteps:       3,
+			AllowSubagents: true,
+			AllowedSkills:  "*",
+			AllowedMCP:     "*",
+			Redactor:       red,
+			RedactFields:   ae.redactFields,
+		})
+		if runRes != nil {
+			resp = runRes.Response
+			usage = runRes.Usage
+			for _, tr := range runRes.Traces {
+				toolTrace = append(toolTrace, fmt.Sprintf("[%s] %s (%s, %dms)", tr.ActionType, tr.TargetName, tr.Status, tr.LatencyMs))
+			}
+		}
+	} else {
+		resp, usage, err = ae.llmCli.Chat(ctx, msgs, nil, nil)
+	}
 	latencyMs := int(time.Since(start).Milliseconds())
 
 	if ae.store != nil {
@@ -90,5 +127,6 @@ func (ae *AssistEngine) Analyze(ctx context.Context, inputCommand string, splitM
 		Analysis:     analysis,
 		RedactedText: redactedText,
 		Model:        ae.model,
+		ToolTrace:    toolTrace,
 	}, nil
 }

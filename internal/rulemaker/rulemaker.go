@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"logccino/internal/agent"
 	"logccino/internal/dac/profile"
 	"logccino/internal/dac/schema"
 	"logccino/internal/dac/validator"
@@ -43,11 +44,12 @@ type ChangeRequest struct {
 }
 
 type Engine struct {
-	llmCli    llm.Client
-	validator *validator.Validator
-	store     *store.Store
-	rulesDir  string
-	maxIter   int
+	llmCli       llm.Client
+	validator    *validator.Validator
+	store        *store.Store
+	orchestrator *agent.Orchestrator
+	rulesDir     string
+	maxIter      int
 }
 
 func NewEngine(cli llm.Client, v *validator.Validator, st *store.Store, rulesDir string, maxIter int) *Engine {
@@ -61,6 +63,11 @@ func NewEngine(cli llm.Client, v *validator.Validator, st *store.Store, rulesDir
 		rulesDir:  rulesDir,
 		maxIter:   maxIter,
 	}
+}
+
+// SetOrchestrator attaches the dynamic skill/MCP/subagent orchestrator.
+func (e *Engine) SetOrchestrator(o *agent.Orchestrator) {
+	e.orchestrator = o
 }
 
 var codeFenceRe = regexp.MustCompile("(?is)```(?:yaml|yml|json)?[ \\t]*\\r?\\n?(.*?)```")
@@ -145,7 +152,28 @@ func (e *Engine) GenerateRule(ctx context.Context, intent, author string) (*Chan
 	// 2. 검증 피드백 루프 (Iterative Validation Repair Loop)
 	for iter := 1; iter <= e.maxIter; iter++ {
 		start := time.Now()
-		resp, usage, err := e.llmCli.Chat(ctx, messages, nil, nil)
+		var resp llm.Response
+		var usage llm.Usage
+		var err error
+		if e.orchestrator != nil {
+			var runRes *agent.RunResult
+			runRes, err = e.orchestrator.Run(ctx, agent.RunRequest{
+				ParentRole:     "rulemaker",
+				TicketID:       0,
+				ModelOverride:  e.llmCli.GetModel(),
+				Messages:       messages,
+				MaxSteps:       3,
+				AllowSubagents: true,
+				AllowedSkills:  "*",
+				AllowedMCP:     "*",
+			})
+			if runRes != nil {
+				resp = runRes.Response
+				usage = runRes.Usage
+			}
+		} else {
+			resp, usage, err = e.llmCli.Chat(ctx, messages, nil, nil)
+		}
 		latencyMs := int(time.Since(start).Milliseconds())
 		if e.store != nil {
 			status := "ok"

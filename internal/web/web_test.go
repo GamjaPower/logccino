@@ -8,11 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"logccino/internal/agent"
 	"logccino/internal/assist"
 	"logccino/internal/coverage"
 	"logccino/internal/dac/drift"
 	"logccino/internal/dac/gitrepo"
 	"logccino/internal/dac/schema"
+	"logccino/internal/mcp"
+	"logccino/internal/skills"
 )
 
 func TestRendererAllPages(t *testing.T) {
@@ -175,6 +178,21 @@ func TestRendererAllPages(t *testing.T) {
 			page: "prompts",
 			data: PageData{Title: "Prompts", ActiveNav: "prompts", Data: PromptsView{Files: []PromptFile{{Name: "judge_v1.md", Version: "v1", SizeBytes: 42, Content: "# Prompt"}}}},
 			want: "judge_v1.md",
+		},
+		{
+			page: "skills",
+			data: PageData{Title: "Skills", ActiveNav: "skills", Data: SkillsView{Items: []skills.Skill{{ID: 1, Name: "dlp-exfil-playbook", Title: "DLP Playbook", Description: "Desc", Category: "triage", Instructions: "Step 1", Version: "v1", Enabled: true}}}},
+			want: "dlp-exfil-playbook",
+		},
+		{
+			page: "mcp",
+			data: PageData{Title: "MCP", ActiveNav: "mcp", Data: MCPServersView{Items: []mcp.Server{{ID: 1, Name: "ti-mcp", Transport: "http", Endpoint: "http://mcp:8080", LastStatus: "ok", AuthMasked: "****1234", Enabled: true}}}},
+			want: "ti-mcp",
+		},
+		{
+			page: "agents",
+			data: PageData{Title: "Agents", ActiveNav: "agents", Data: SubagentsView{Items: []agent.Subagent{{ID: 1, Name: "ioc-investigator", Role: "TI Specialist", Description: "Desc", AllowedSkills: "*", AllowedMCPServers: "*", MaxSteps: 4, Enabled: true}}}},
+			want: "ioc-investigator",
 		},
 	}
 

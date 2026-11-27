@@ -11,6 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"logccino/internal/agent"
 	"logccino/internal/llm"
 	"logccino/internal/llm/redact"
 	"logccino/internal/prompts"
@@ -34,10 +35,11 @@ type CentralPolicy struct {
 }
 
 type Analyzer struct {
-	llmCli     llm.Client
-	splunkCli  *splunk.Client
-	policyPath string
-	lookupsDir string
+	llmCli       llm.Client
+	splunkCli    *splunk.Client
+	orchestrator *agent.Orchestrator
+	policyPath   string
+	lookupsDir   string
 }
 
 func New(cli llm.Client, splCli *splunk.Client, policyPath, lookupsDir string) *Analyzer {
@@ -47,6 +49,11 @@ func New(cli llm.Client, splCli *splunk.Client, policyPath, lookupsDir string) *
 		policyPath: policyPath,
 		lookupsDir: lookupsDir,
 	}
+}
+
+// SetOrchestrator attaches the dynamic skill/MCP/subagent orchestrator.
+func (a *Analyzer) SetOrchestrator(o *agent.Orchestrator) {
+	a.orchestrator = o
 }
 
 func (a *Analyzer) Analyze(ctx context.Context, ticketID int, dlpEvent map[string]any) (*verifier.VerdictPayload, string, error) {
@@ -130,10 +137,33 @@ Conform strictly to JSON:
 }`
 	systemPrompt, _ := prompts.Load("dlp_judge_v1.md", fallbackPrompt)
 
-	resp, _, err := a.llmCli.Chat(ctx, []llm.Message{
+	msgs := []llm.Message{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: userMsg},
-	}, nil, nil)
+	}
+
+	var resp llm.Response
+	var traces []agent.TraceStep
+	if a.orchestrator != nil {
+		var runRes *agent.RunResult
+		runRes, err = a.orchestrator.Run(ctx, agent.RunRequest{
+			ParentRole:     "dlp_analyzer",
+			TicketID:       ticketID,
+			ModelOverride:  a.llmCli.GetModel(),
+			Messages:       msgs,
+			MaxSteps:       4,
+			AllowSubagents: true,
+			AllowedSkills:  "*",
+			AllowedMCP:     "*",
+			Redactor:       red,
+		})
+		if runRes != nil {
+			resp = runRes.Response
+			traces = runRes.Traces
+		}
+	} else {
+		resp, _, err = a.llmCli.Chat(ctx, msgs, nil, nil)
+	}
 
 	if err != nil {
 		return nil, "", fmt.Errorf("DLP LLM chat error: %w", err)
@@ -161,6 +191,14 @@ Conform strictly to JSON:
 
 	// 4. Report
 	finalReport := report.Generate(fmt.Sprintf("DLP-%d", ticketID), &payload, vRes, est)
+	if len(traces) > 0 {
+		var traceMD strings.Builder
+		traceMD.WriteString("\n\n### 7. 동적 에이전트·스킬·MCP 활용 내역\n")
+		for _, tr := range traces {
+			traceMD.WriteString(fmt.Sprintf("- `%s` → `%s` (`%s`, %dms)\n", tr.ActionType, tr.TargetName, tr.Status, tr.LatencyMs))
+		}
+		finalReport += traceMD.String()
+	}
 
 	return &payload, finalReport, nil
 }

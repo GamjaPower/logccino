@@ -164,19 +164,22 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []Message, tools []Too
 						},
 					})
 				}
+				ap := &openai.ChatCompletionAssistantMessageParam{
+					ToolCalls: tcParams,
+				}
+				if m.Content != "" {
+					ap.Content = openai.ChatCompletionAssistantMessageParamContentUnion{
+						OfString: openai.String(m.Content),
+					}
+				}
 				chatMsgs = append(chatMsgs, openai.ChatCompletionMessageParamUnion{
-					OfAssistant: &openai.ChatCompletionAssistantMessageParam{
-						Content: openai.ChatCompletionAssistantMessageParamContentUnion{
-							OfString: openai.String(m.Content),
-						},
-						ToolCalls: tcParams,
-					},
+					OfAssistant: ap,
 				})
 			} else {
 				chatMsgs = append(chatMsgs, openai.AssistantMessage(m.Content))
 			}
 		case "tool":
-			chatMsgs = append(chatMsgs, openai.ToolMessage(m.ToolCallID, m.Content))
+			chatMsgs = append(chatMsgs, openai.ToolMessage(m.Content, m.ToolCallID))
 		}
 	}
 

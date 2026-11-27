@@ -1,0 +1,108 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">스킬 관리 (Dynamic Skill Registry)</h1>
+    <p class="page-subtitle">Judge · RuleMaker · Assist · DLP 에이전트가 분석 중 `use_skill` 도구로 동적 로드할 수 있는 SOC 플레이북을 등록·관리합니다</p>
+  </div>
+</div>
+
+{{if $d.Error}}
+<div class="callout callout-warning"><div>{{$d.Error}}</div></div>
+{{end}}
+
+<div class="grid-detail">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">등록된 스킬 목록 ({{len $d.Items}})</h2>
+    </div>
+    <div class="table-wrap">
+      {{if $d.Items}}
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>슬러그 / 제목</th>
+            <th>분류</th>
+            <th>상태</th>
+            <th>상세 지침</th>
+            <th style="text-align:right;">관리</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range $d.Items}}
+          <tr>
+            <td>
+              <div class="mono" style="font-weight:700;">{{.Name}}</div>
+              <div style="font-size:12.5px;color:var(--text-secondary);">{{.Title}}</div>
+              <div style="font-size:11.5px;color:var(--text-muted);">{{.Description}}</div>
+            </td>
+            <td><span class="tag">{{.Category}}</span> <span class="mono text-muted" style="font-size:11px;">{{.Version}}</span></td>
+            <td>
+              {{if .Enabled}}
+              <span class="pill pill-success"><span class="pill-dot"></span>Active</span>
+              {{else}}
+              <span class="pill pill-neutral"><span class="pill-dot"></span>Disabled</span>
+              {{end}}
+            </td>
+            <td>
+              <details>
+                <summary>지침 보기</summary>
+                <pre class="code-block" style="margin-top:8px;max-width:440px;font-size:11px;">{{.Instructions}}</pre>
+              </details>
+            </td>
+            <td style="text-align:right;white-space:nowrap;">
+              <form method="POST" action="/settings/skills/{{.ID}}/toggle" style="display:inline;">
+                <input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">
+                <button type="submit" class="btn btn-secondary btn-sm">{{if .Enabled}}비활성화{{else}}활성화{{end}}</button>
+              </form>
+              <form method="POST" action="/settings/skills/{{.ID}}/delete" style="display:inline;">
+                <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+              </form>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{else}}
+      <div class="empty-state">등록된 스킬이 없습니다.</div>
+      {{end}}
+    </div>
+  </div>
+
+  <aside class="sticky-rail">
+    <div class="card">
+      <div class="card-header"><h2 class="card-title">새 스킬 등록</h2></div>
+      <div class="card-body">
+        <form method="POST" action="/settings/skills/create">
+          <div class="form-group">
+            <label class="form-label" for="sk-name">스킬 슬러그 (영문 소문자·숫자·-_)</label>
+            <input id="sk-name" name="name" type="text" class="form-control mono" required placeholder="ransomware-triage">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sk-title">스킬 제목</label>
+            <input id="sk-title" name="title" type="text" class="form-control" required placeholder="랜섬웨어 초기 대응 플레이북">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sk-desc">요약 설명 (LLM 도구 선택 기준)</label>
+            <input id="sk-desc" name="description" type="text" class="form-control" required placeholder="vssadmin/shadowcopy 삭제 행위 검증 절차">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sk-cat">카테고리</label>
+            <select id="sk-cat" name="category" class="form-control">
+              <option value="triage">triage</option>
+              <option value="rulemaker">rulemaker</option>
+              <option value="assist">assist</option>
+              <option value="general">general</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sk-inst">실행 지침 (Instructions)</label>
+            <textarea id="sk-inst" name="instructions" class="form-control" rows="6" required placeholder="1. EDR 프로세스 트리에서 parent_process를 확인하라..."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">스킬 등록</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+</div>
+{{end}}

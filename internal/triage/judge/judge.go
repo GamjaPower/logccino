@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"logccino/internal/agent"
 	"logccino/internal/llm"
 	"logccino/internal/llm/redact"
 	"logccino/internal/prompts"
@@ -25,6 +26,7 @@ type TriageEngine struct {
 	collector    *collector.Collector
 	store        *store.Store
 	rebuttal     *rebuttal.Agent
+	orchestrator *agent.Orchestrator
 	redactFields []string
 }
 
@@ -49,6 +51,11 @@ func (te *TriageEngine) SetRedactFields(fields []string) {
 	if len(fields) > 0 {
 		te.redactFields = fields
 	}
+}
+
+// SetOrchestrator attaches the dynamic skill/MCP/subagent orchestrator.
+func (te *TriageEngine) SetOrchestrator(o *agent.Orchestrator) {
+	te.orchestrator = o
 }
 
 const defaultJudgeFallback = `You are an elite Security Operations Center (SOC) Triage AI Agent.
@@ -133,7 +140,33 @@ Analyze the pre-collected evidence above and provide your triage verdict conform
 	}
 
 	start := time.Now()
-	resp, usage, err := te.llmCli.Chat(ctx, messages, nil, schema)
+	var resp llm.Response
+	var usage llm.Usage
+	var traces []agent.TraceStep
+	var err error
+	if te.orchestrator != nil {
+		var runRes *agent.RunResult
+		runRes, err = te.orchestrator.Run(ctx, agent.RunRequest{
+			ParentRole:     "judge",
+			TicketID:       ticketID,
+			ModelOverride:  te.llmCli.GetModel(),
+			Messages:       messages,
+			Schema:         schema,
+			MaxSteps:       4,
+			AllowSubagents: true,
+			AllowedSkills:  "*",
+			AllowedMCP:     "*",
+			Redactor:       red,
+			RedactFields:   te.redactFields,
+		})
+		if runRes != nil {
+			resp = runRes.Response
+			usage = runRes.Usage
+			traces = runRes.Traces
+		}
+	} else {
+		resp, usage, err = te.llmCli.Chat(ctx, messages, nil, schema)
+	}
 	latencyMs := int(time.Since(start).Milliseconds())
 	if te.store != nil {
 		status := "ok"
@@ -186,6 +219,14 @@ Analyze the pre-collected evidence above and provide your triage verdict conform
 
 	// 5. Report 생성
 	finalReport := report.Generate(fmt.Sprintf("TICKET-%d", ticketID), &payload, vRes, est)
+	if len(traces) > 0 {
+		var traceMD strings.Builder
+		traceMD.WriteString("\n\n### 7. 동적 에이전트·스킬·MCP 활용 내역\n")
+		for _, tr := range traces {
+			traceMD.WriteString(fmt.Sprintf("- `%s` → `%s` (`%s`, %dms)\n", tr.ActionType, tr.TargetName, tr.Status, tr.LatencyMs))
+		}
+		finalReport += traceMD.String()
+	}
 
 	// 6. DB에 기록 (재트리아지 시 증거 중복 적재 방지)
 	if te.store != nil {

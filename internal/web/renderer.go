@@ -33,6 +33,9 @@ var pageNames = []string{
 	"coverage",
 	"redteam",
 	"prompts",
+	"skills",
+	"mcp",
+	"agents",
 }
 
 // NewRenderer parses layout.html paired with each page template from TemplateFS.
@@ -196,6 +199,8 @@ func statusClass(s string) string {
 		return "pill-info"
 	case "error", "rolled_back", "failed", "rejected", "overlap", "deprecated", "key_invalid", "unreachable":
 		return "pill-critical"
+	case "untested", "disabled":
+		return "pill-neutral"
 	default:
 		return "pill-neutral"
 	}

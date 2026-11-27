@@ -3,12 +3,15 @@ package web
 import (
 	"time"
 
+	"logccino/internal/agent"
 	"logccino/internal/assist"
 	"logccino/internal/coverage"
 	"logccino/internal/dac/drift"
 	"logccino/internal/dac/gitrepo"
 	"logccino/internal/dac/schema"
+	"logccino/internal/mcp"
 	"logccino/internal/metrics"
+	"logccino/internal/skills"
 )
 
 // Breadcrumb represents a single navigation segment in the sticky header.
@@ -261,4 +264,27 @@ type PromptFile struct {
 // PromptsView holds all prompt templates.
 type PromptsView struct {
 	Files []PromptFile
+}
+
+// SkillsView holds registered dynamic skills for /settings/skills.
+type SkillsView struct {
+	Items []skills.Skill
+	Error string
+}
+
+// MCPServersView holds registered MCP servers for /settings/mcp.
+type MCPServersView struct {
+	Items []mcp.Server
+	Error string
+	Info  string
+}
+
+// SubagentsView holds registered subagents and execution audit trace for /settings/agents.
+type SubagentsView struct {
+	Items      []agent.Subagent
+	Runs       []agent.RunLog
+	TestOutput string
+	TestTarget string
+	TestTraces []agent.TraceStep
+	Error      string
 }

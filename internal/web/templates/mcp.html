@@ -1,0 +1,116 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">MCP 서버 관리 (Model Context Protocol)</h1>
+    <p class="page-subtitle">외부 Threat Intel, 자산 DB, 티켓 시스템 등 MCP 서버(HTTP JSON-RPC / Stdio)를 등록하고 탐색된 도구를 LLM 분석 파이프라인에 제공합니다</p>
+  </div>
+</div>
+
+{{if $d.Error}}<div class="callout callout-warning"><div>{{$d.Error}}</div></div>{{end}}
+{{if $d.Info}}<div class="callout callout-success"><div>{{$d.Info}}</div></div>{{end}}
+
+<div class="grid-detail">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">등록된 MCP 서버 ({{len $d.Items}})</h2>
+    </div>
+    <div class="table-wrap">
+      {{if $d.Items}}
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>서버 이름 / 엔드포인트</th>
+            <th>전송 방식</th>
+            <th>상태</th>
+            <th>탐색된 도구 (Tools)</th>
+            <th style="text-align:right;">관리</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range $d.Items}}
+          <tr>
+            <td>
+              <div class="mono" style="font-weight:700;">{{.Name}}</div>
+              <div class="mono text-secondary" style="font-size:11.5px;word-break:break-all;">{{.Endpoint}}</div>
+              {{if .Description}}<div style="font-size:11.5px;color:var(--text-muted);">{{.Description}}</div>{{end}}
+              {{if .LastError}}<div style="font-size:11px;color:var(--critical);margin-top:3px;">{{.LastError}}</div>{{end}}
+            </td>
+            <td>
+              <span class="tag">{{.Transport}}</span>
+              <div class="mono text-muted" style="font-size:11px;margin-top:4px;">Auth: {{.AuthMasked}}</div>
+            </td>
+            <td><span class="pill {{statusClass .LastStatus}}"><span class="pill-dot"></span>{{.LastStatus}}</span></td>
+            <td>
+              {{if .Tools}}
+              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                {{range .Tools}}<span class="tag mono" title="{{.Description}}">{{.Name}}</span>{{end}}
+              </div>
+              {{else}}
+              <span class="text-muted" style="font-size:12px;">미탐색</span>
+              {{end}}
+            </td>
+            <td style="text-align:right;white-space:nowrap;">
+              <form method="POST" action="/settings/mcp/{{.ID}}/test" style="display:inline;">
+                <button type="submit" class="btn btn-primary btn-sm">연결·도구 탐색</button>
+              </form>
+              <form method="POST" action="/settings/mcp/{{.ID}}/toggle" style="display:inline;">
+                <input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">
+                <button type="submit" class="btn btn-secondary btn-sm">{{if .Enabled}}끄기{{else}}켜기{{end}}</button>
+              </form>
+              <form method="POST" action="/settings/mcp/{{.ID}}/delete" style="display:inline;">
+                <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+              </form>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{else}}
+      <div class="empty-state">
+        <div class="empty-state-title">등록된 MCP 서버가 없습니다</div>
+        <p>우측 폼에서 HTTP(JSON-RPC 2.0 / Streamable HTTP) 또는 Stdio MCP 서버를 등록하고 연결을 테스트하세요.</p>
+      </div>
+      {{end}}
+    </div>
+  </div>
+
+  <aside class="sticky-rail">
+    <div class="card">
+      <div class="card-header"><h2 class="card-title">새 MCP 서버 등록</h2></div>
+      <div class="card-body">
+        <form method="POST" action="/settings/mcp/create">
+          <div class="form-group">
+            <label class="form-label" for="mcp-name">서버 슬러그</label>
+            <input id="mcp-name" name="name" type="text" class="form-control mono" required placeholder="ti-lookup">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="mcp-desc">설명</label>
+            <input id="mcp-desc" name="description" type="text" class="form-control" placeholder="사내 Threat Intel 평판 조회 MCP">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="mcp-transport">전송 방식 (Transport)</label>
+            <select id="mcp-transport" name="transport" class="form-control">
+              <option value="http">http (JSON-RPC 2.0 / SSE)</option>
+              <option value="stdio">stdio (로컬 CLI 실행)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="mcp-endpoint">Endpoint URL 또는 실행 명령</label>
+            <input id="mcp-endpoint" name="endpoint" type="text" class="form-control mono" required placeholder="http://mcp-ti:8080/mcp">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="mcp-args">Stdio 인자 (공백 구분, 선택)</label>
+            <input id="mcp-args" name="args" type="text" class="form-control mono" placeholder="--mode mcp">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="mcp-auth">Authorization 토큰/헤더 (선택, 저장 후 마스킹)</label>
+            <input id="mcp-auth" name="auth_header" type="password" class="form-control mono" placeholder="Bearer ...">
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">MCP 서버 등록</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+</div>
+{{end}}

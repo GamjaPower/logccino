@@ -1,0 +1,174 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">서브에이전트 관리 (Dynamic Subagents)</h1>
+    <p class="page-subtitle">Judge · RuleMaker · Assist 실행 중 필요 시 `invoke_subagent`로 동적 위임할 수 있는 전문 에이전트와 실행 이력을 관리합니다</p>
+  </div>
+</div>
+
+{{if $d.Error}}<div class="callout callout-warning"><div>{{$d.Error}}</div></div>{{end}}
+
+{{if $d.TestOutput}}
+<div class="card" style="margin-bottom:18px;">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">서브에이전트 테스트 실행 결과: <span class="mono">{{$d.TestTarget}}</span></h2>
+      {{if $d.TestTraces}}
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+        {{range $d.TestTraces}}<span class="pill pill-info mono" style="font-size:11px;">{{.ActionType}} → {{.TargetName}} ({{.Status}})</span>{{end}}
+      </div>
+      {{end}}
+    </div>
+  </div>
+  <div class="card-body">
+    <pre class="code-block">{{$d.TestOutput}}</pre>
+  </div>
+</div>
+{{end}}
+
+<div class="grid-detail">
+  <div>
+    <div class="card" style="margin-bottom:18px;">
+      <div class="card-header">
+        <h2 class="card-title">등록된 서브에이전트 ({{len $d.Items}})</h2>
+      </div>
+      <div class="table-wrap">
+        {{if $d.Items}}
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>이름 / 역할</th>
+              <th>허용 스킬 · MCP</th>
+              <th>상태</th>
+              <th>테스트 · 관리</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range $d.Items}}
+            <tr>
+              <td>
+                <div class="mono" style="font-weight:700;">{{.Name}}</div>
+                <div style="font-size:12.5px;color:var(--text-secondary);">{{.Role}}</div>
+                <div style="font-size:11.5px;color:var(--text-muted);">{{.Description}}</div>
+                <details style="margin-top:4px;">
+                  <summary>시스템 프롬프트 보기</summary>
+                  <pre class="code-block" style="margin-top:6px;max-width:420px;font-size:11px;">{{.SystemPrompt}}</pre>
+                </details>
+              </td>
+              <td class="mono" style="font-size:11.5px;">
+                <div>Skills: {{.AllowedSkills}}</div>
+                <div>MCP: {{.AllowedMCPServers}}</div>
+                <div class="text-muted">MaxSteps: {{.MaxSteps}}{{if .Model}} · Model: {{.Model}}{{end}}</div>
+              </td>
+              <td>
+                {{if .Enabled}}
+                <span class="pill pill-success"><span class="pill-dot"></span>Active</span>
+                {{else}}
+                <span class="pill pill-neutral"><span class="pill-dot"></span>Disabled</span>
+                {{end}}
+              </td>
+              <td style="white-space:nowrap;">
+                <form method="POST" action="/settings/agents/{{.ID}}/test" style="display:flex;gap:6px;margin-bottom:6px;">
+                  <input type="text" name="task" class="form-control" style="min-width:150px;padding:4px 8px;font-size:12px;" placeholder="테스트 질의 입력..." required>
+                  <button type="submit" class="btn btn-primary btn-sm">테스트</button>
+                </form>
+                <form method="POST" action="/settings/agents/{{.ID}}/toggle" style="display:inline;">
+                  <input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">
+                  <button type="submit" class="btn btn-secondary btn-sm">{{if .Enabled}}비활성화{{else}}활성화{{end}}</button>
+                </form>
+                <form method="POST" action="/settings/agents/{{.ID}}/delete" style="display:inline;">
+                  <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+                </form>
+              </td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+        {{else}}
+        <div class="empty-state">등록된 서브에이전트가 없습니다.</div>
+        {{end}}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">동적 호출 감사 로그 (Recent Agent/Skill/MCP Runs)</h2>
+      </div>
+      <div class="table-wrap">
+        {{if $d.Runs}}
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>시간</th>
+              <th>상위 역할</th>
+              <th>유형</th>
+              <th>대상</th>
+              <th>상태</th>
+              <th>지연</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range $d.Runs}}
+            <tr>
+              <td class="mono text-secondary" style="font-size:11.5px;">{{formatTime .CreatedAt}}</td>
+              <td class="mono">{{.ParentRole}}{{if gt .TicketID 0}} #{{.TicketID}}{{end}}</td>
+              <td><span class="tag">{{.ActionType}}</span></td>
+              <td class="mono">{{.TargetName}}</td>
+              <td><span class="pill {{statusClass .Status}}">{{.Status}}</span></td>
+              <td class="mono tabular">{{.LatencyMs}}ms</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+        {{else}}
+        <div class="empty-state">아직 동적 서브에이전트·스킬·MCP 호출 이력이 없습니다.</div>
+        {{end}}
+      </div>
+    </div>
+  </div>
+
+  <aside class="sticky-rail">
+    <div class="card">
+      <div class="card-header"><h2 class="card-title">새 서브에이전트 등록</h2></div>
+      <div class="card-body">
+        <form method="POST" action="/settings/agents/create">
+          <div class="form-group">
+            <label class="form-label" for="ag-name">에이전트 슬러그</label>
+            <input id="ag-name" name="name" type="text" class="form-control mono" required placeholder="cloud-auditor">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ag-role">역할명</label>
+            <input id="ag-role" name="role" type="text" class="form-control" required placeholder="Cloud IAM & Storage Auditor">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ag-desc">설명 (상위 LLM 위임 판단 기준)</label>
+            <input id="ag-desc" name="description" type="text" class="form-control" required placeholder="외부 스토리지·API 토큰 유출 징후 심층 분석">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ag-model">전용 모델 오버라이드 (비우면 기본 모델)</label>
+            <input id="ag-model" name="model" type="text" class="form-control mono" placeholder="gpt-4o">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ag-skills">허용 스킬 (* 또는 쉼표 구분)</label>
+            <input id="ag-skills" name="allowed_skills" type="text" class="form-control mono" value="*">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ag-mcp">허용 MCP 서버 (* 또는 쉼표 구분)</label>
+            <input id="ag-mcp" name="allowed_mcp_servers" type="text" class="form-control mono" value="*">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ag-steps">최대 도구 호출 단계 (MaxSteps)</label>
+            <input id="ag-steps" name="max_steps" type="number" min="1" max="8" class="form-control mono" value="4">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ag-prompt">시스템 프롬프트</label>
+            <textarea id="ag-prompt" name="system_prompt" class="form-control" rows="5" required placeholder="You are a specialized subagent..."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">서브에이전트 등록</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+</div>
+{{end}}
