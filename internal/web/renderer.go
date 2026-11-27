@@ -41,21 +41,23 @@ var pageNames = []string{
 // NewRenderer parses layout.html paired with each page template from TemplateFS.
 func NewRenderer() (*Renderer, error) {
 	funcMap := template.FuncMap{
-		"renderMarkdown": RenderMarkdown,
-		"sevClass":       sevClass,
-		"verdictClass":   verdictClass,
-		"verdictLabel":   verdictLabel,
-		"statusClass":    statusClass,
-		"statusLabel":    statusLabel,
-		"pct":            pct,
-		"shortID":        shortID,
-		"formatTime":     formatTime,
-		"join":           strings.Join,
-		"add":            func(a, b int) int { return a + b },
-		"sub":            func(a, b int) int { return a - b },
-		"percent":        percent,
-		"upper":          strings.ToUpper,
-		"prettyJSON":     prettyJSON,
+		"renderMarkdown":   RenderMarkdown,
+		"sevClass":         sevClass,
+		"verdictClass":     verdictClass,
+		"verdictLabel":     verdictLabel,
+		"statusClass":      statusClass,
+		"statusLabel":      statusLabel,
+		"pct":              pct,
+		"shortID":          shortID,
+		"formatTime":       formatTime,
+		"join":             strings.Join,
+		"add":              func(a, b int) int { return a + b },
+		"sub":              func(a, b int) int { return a - b },
+		"percent":          percent,
+		"upper":            strings.ToUpper,
+		"prettyJSON":       prettyJSON,
+		"chainStatusClass": chainStatusClass,
+		"chainStatusLabel": chainStatusLabel,
 	}
 
 	templates := make(map[string]*template.Template, len(pageNames))
@@ -193,11 +195,11 @@ func statusClass(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "resolved", "production", "deployed", "success", "ok", "covered":
 		return "pill-success"
-	case "pending_review", "open", "candidate":
+	case "pending_review", "open", "candidate", "timeout":
 		return "pill-warning"
-	case "collecting", "experimental", "checking", "temporary":
+	case "collecting", "experimental", "checking", "temporary", "empty":
 		return "pill-info"
-	case "error", "rolled_back", "failed", "rejected", "overlap", "deprecated", "key_invalid", "unreachable":
+	case "error", "denied", "rolled_back", "failed", "rejected", "overlap", "deprecated", "key_invalid", "unreachable":
 		return "pill-critical"
 	case "untested", "disabled":
 		return "pill-neutral"
@@ -297,4 +299,41 @@ func prettyJSON(s string) string {
 		return s
 	}
 	return string(b)
+}
+
+func chainStatusClass(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "confirmed":
+		return "pill-critical"
+	case "blocked":
+		return "pill-success"
+	case "inferred":
+		return "pill-warning"
+	case "potential_next":
+		return "pill-info"
+	case "unverified":
+		return "pill-neutral"
+	default:
+		return "pill-neutral"
+	}
+}
+
+func chainStatusLabel(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "confirmed":
+		return "확인됨 (Confirmed)"
+	case "blocked":
+		return "차단됨 (Blocked)"
+	case "inferred":
+		return "추정 (Inferred)"
+	case "potential_next":
+		return "예상 경로 (Potential Next)"
+	case "unverified":
+		return "미검증 (Unverified)"
+	default:
+		if s == "" {
+			return "Unknown"
+		}
+		return s
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,6 +76,7 @@ func (s *Store) migrate() error {
 			verdict TEXT DEFAULT '',
 			confidence REAL DEFAULT 0.0,
 			agent_report TEXT DEFAULT '',
+			attack_chain_json TEXT DEFAULT '',
 			human_notes TEXT DEFAULT '',
 			approved_by TEXT DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -233,6 +235,11 @@ func (s *Store) migrate() error {
 	for _, q := range queries {
 		if _, err := s.db.Exec(q); err != nil {
 			return fmt.Errorf("migration query error: %s: %w", q, err)
+		}
+	}
+	if _, err := s.db.Exec(`ALTER TABLE tickets ADD COLUMN attack_chain_json TEXT DEFAULT ''`); err != nil {
+		if !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+			return fmt.Errorf("migration alter tickets add attack_chain_json: %w", err)
 		}
 	}
 	return nil

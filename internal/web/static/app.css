@@ -1613,6 +1613,227 @@ details summary {
   margin-bottom: 3px;
 }
 
+/* Attack-Chain Thread Timeline */
+.chain-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.chain-rootcause-box,
+.chain-status-banner {
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.chain-rootcause-box {
+  border-left: 3px solid var(--accent);
+}
+
+.chain-status-banner {
+  border-left: 3px solid var(--warning);
+}
+
+.chain-box-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.chain-box-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.45;
+  margin-bottom: 8px;
+}
+
+.chain-box-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.chain-warnings-box {
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.chain-warnings-box ul {
+  margin: 6px 0 0 18px;
+  padding: 0;
+}
+
+.chain-thread {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-left: 34px;
+}
+
+.chain-thread::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 14px;
+  bottom: 14px;
+  width: 2px;
+  background: linear-gradient(180deg, var(--accent) 0%, var(--border-strong) 70%, rgba(148, 163, 184, 0.3) 100%);
+}
+
+.chain-node {
+  position: relative;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.chain-marker {
+  position: absolute;
+  left: -34px;
+  top: 14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--bg-surface);
+  border: 2px solid var(--border-strong);
+  color: var(--text-primary);
+  z-index: 1;
+}
+
+.chain-node.node-confirmed {
+  border-left: 3px solid var(--critical);
+}
+.chain-node.node-confirmed .chain-marker {
+  border-color: var(--critical);
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--critical);
+}
+
+.chain-node.node-blocked {
+  border-left: 3px solid var(--success);
+}
+.chain-node.node-blocked .chain-marker {
+  border-color: var(--success);
+  background: rgba(34, 197, 94, 0.15);
+  color: var(--success);
+}
+
+.chain-node.node-inferred {
+  border-left: 3px solid var(--warning);
+}
+.chain-node.node-inferred .chain-marker {
+  border-color: var(--warning);
+  background: rgba(245, 158, 11, 0.15);
+  color: var(--warning);
+}
+
+.chain-node.node-potential_next {
+  border-style: dashed;
+  border-left: 3px dashed var(--info);
+  opacity: 0.92;
+}
+.chain-node.node-potential_next .chain-marker {
+  border-style: dashed;
+  border-color: var(--info);
+  color: var(--info);
+}
+
+.chain-node.node-unverified {
+  border-style: dashed;
+  border-left: 3px dashed var(--text-muted);
+}
+
+.chain-node.is-current {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.22);
+  background: rgba(99, 102, 241, 0.06);
+}
+.chain-node.is-current .chain-marker {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.24);
+}
+
+.chain-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.chain-node-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.chain-node-desc {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin-bottom: 8px;
+}
+
+.chain-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.chain-indicator-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.chain-mitigation-box {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .sidebar-backdrop {
   display: none;
   position: fixed;
@@ -1626,7 +1847,7 @@ details summary {
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .grid-2, .grid-detail, .coverage-posture-grid {
+  .grid-2, .grid-detail, .coverage-posture-grid, .chain-summary-grid {
     grid-template-columns: 1fr;
   }
   .sticky-rail {

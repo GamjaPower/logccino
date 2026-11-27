@@ -16,6 +16,7 @@ import (
 	"logccino/internal/dac/schema"
 	"logccino/internal/mcp"
 	"logccino/internal/skills"
+	"logccino/internal/triage/rootcause"
 )
 
 func TestRendererAllPages(t *testing.T) {
@@ -77,13 +78,31 @@ func TestRendererAllPages(t *testing.T) {
 			data: PageData{
 				Title: "Ticket #11", ActiveNav: "tickets",
 				Data: TicketDetailView{
-					Ticket:     TicketSummary{ID: 11, AlertID: "23f6", RuleID: "DET-DLP-0001", RuleName: "DLP Rule", Severity: "high", EntityType: "user", EntityValue: "user-hong", Status: "pending_review", Verdict: "true_positive", Confidence: 0.95, CreatedAt: now},
-					ReportRaw:  "# Report\n- Fact `[근거: E1]`",
+					Ticket:    TicketSummary{ID: 11, AlertID: "23f6", RuleID: "DET-DLP-0001", RuleName: "DLP Rule", Severity: "high", EntityType: "user", EntityValue: "user-hong", Status: "pending_review", Verdict: "true_positive", Confidence: 0.95, CreatedAt: now},
+					ReportRaw: "# Report\n- Fact `[근거: E1]`",
+					AttackChain: &rootcause.AttackChain{
+						RootCause: rootcause.RootCause{
+							Summary:     "user-hong 의 비인가 외부 클라우드 업로드",
+							Category:    "insider_data_exfil",
+							EntryPoint:  "DLP Upload",
+							EvidenceIDs: []string{"E1"},
+							Confidence:  0.9,
+						},
+						CurrentStageIndex:    2,
+						CurrentStatusSummary: "유출 파일 스테이징 및 업로드 확인",
+						SearchQueriesRun:     1,
+						Verified:             true,
+						Stages: []rootcause.ChainStage{
+							{Order: 1, Phase: "Staging", Title: "내부 파일 수집", Description: "사내 문서 압축 확인", Status: "confirmed", EvidenceIDs: []string{"E1"}, Indicators: []string{"user-hong"}},
+							{Order: 2, Phase: "Exfiltration", Title: "외부 클라우드 업로드", Description: "비인가 도메인 전송", Status: "confirmed", IsCurrent: true, EvidenceIDs: []string{"E1"}, Mitigation: "소명 요청 및 도메인 차단"},
+							{Order: 3, Phase: "Impact", Title: "2차 기밀 유출 확대", Description: "추가 계정 반출 위험", Status: "potential_next", Mitigation: "계정 세션 종료"},
+						},
+					},
 					Evidence:   []EvidenceItem{{ID: "E1", SPLQuery: "original_alert", TimeRange: "now", Status: "ok", RowCount: 1, SummaryJSON: `[{"user":"user-hong"}]`}},
 					ActionLogs: []ActionLogItem{{ID: 1, ActionType: "request_justification", Target: "user-hong", ApprovedBy: "analyst", ExecutedAt: now, Status: "success"}},
 				},
 			},
-			want: "Human-in-the-Loop",
+			want: "chain-thread",
 		},
 		{
 			page: "rules",

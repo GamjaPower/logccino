@@ -17,6 +17,7 @@ import (
 	"logccino/internal/triage/evidence"
 	"logccino/internal/triage/rebuttal"
 	"logccino/internal/triage/report"
+	"logccino/internal/triage/rootcause"
 	"logccino/internal/triage/verifier"
 )
 
@@ -26,6 +27,7 @@ type TriageEngine struct {
 	collector    *collector.Collector
 	store        *store.Store
 	rebuttal     *rebuttal.Agent
+	rootCause    *rootcause.Agent
 	orchestrator *agent.Orchestrator
 	redactFields []string
 }
@@ -37,6 +39,7 @@ func New(cli llm.Client, splCli *splunk.Client, col *collector.Collector, st *st
 		collector:    col,
 		store:        st,
 		rebuttal:     rebuttal.New(cli, ""),
+		rootCause:    rootcause.New(cli, splCli, st),
 		redactFields: []string{"user", "src_user", "email", "dest_host", "src_host", "host"},
 	}
 }
@@ -46,10 +49,18 @@ func (te *TriageEngine) SetRebuttalAgent(agent *rebuttal.Agent) {
 	te.rebuttal = agent
 }
 
+// SetRootCauseAgent configures the specialized Root Cause & Attack-Chain Investigator agent.
+func (te *TriageEngine) SetRootCauseAgent(rc *rootcause.Agent) {
+	te.rootCause = rc
+}
+
 // SetRedactFields configures which sensitive fields are tokenized before external LLM calls.
 func (te *TriageEngine) SetRedactFields(fields []string) {
 	if len(fields) > 0 {
 		te.redactFields = fields
+		if te.rootCause != nil {
+			te.rootCause.SetRedactFields(fields)
+		}
 	}
 }
 
@@ -217,6 +228,18 @@ Analyze the pre-collected evidence above and provide your triage verdict conform
 	// 4. Verifier 단계 (결정적 환각 및 근거 검증)
 	vRes := verifier.Verify(&payload, est)
 
+	// 4.5. Root Cause & Attack-Chain 실타래 분석 단계 (Splunk 교차 검색 및 근거 대조)
+	var attackChain *rootcause.AttackChain
+	var attackChainJSON string
+	if te.rootCause != nil {
+		if ch, rcErr := te.rootCause.Investigate(ctx, ticketID, alertID, ruleID, entityType, entityValue, &payload, est); rcErr == nil && ch != nil {
+			attackChain = ch
+			if b, mErr := json.Marshal(ch); mErr == nil {
+				attackChainJSON = string(b)
+			}
+		}
+	}
+
 	// 5. Report 생성
 	finalReport := report.Generate(fmt.Sprintf("TICKET-%d", ticketID), &payload, vRes, est)
 	if len(traces) > 0 {
@@ -227,14 +250,17 @@ Analyze the pre-collected evidence above and provide your triage verdict conform
 		}
 		finalReport += traceMD.String()
 	}
+	if attackChain != nil {
+		finalReport += "\n\n" + rootcause.FormatMarkdown(attackChain)
+	}
 
 	// 6. DB에 기록 (재트리아지 시 증거 중복 적재 방지)
 	if te.store != nil {
 		_, _ = te.store.DB().Exec(`
 			UPDATE tickets
-			SET verdict = ?, confidence = ?, agent_report = ?, status = 'pending_review', updated_at = CURRENT_TIMESTAMP
+			SET verdict = ?, confidence = ?, agent_report = ?, attack_chain_json = ?, status = 'pending_review', updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?
-		`, vRes.FinalVerdict, payload.Confidence, finalReport, ticketID)
+		`, vRes.FinalVerdict, payload.Confidence, finalReport, attackChainJSON, ticketID)
 
 		_, _ = te.store.DB().Exec(`DELETE FROM evidence WHERE ticket_id = ?`, ticketID)
 		for _, it := range est.List() {

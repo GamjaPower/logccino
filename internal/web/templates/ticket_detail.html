@@ -28,6 +28,113 @@
 <div class="grid-detail">
   <!-- Main Investigation Column -->
   <div>
+    <!-- Root Cause & Attack-Chain Thread Card -->
+    {{if $d.AttackChain}}
+    {{$ac := $d.AttackChain}}
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">실타래 공격 경로 및 근본 원인 분석 (Root Cause &amp; Attack Chain)</h2>
+          <div class="card-subtitle">
+            Splunk 교차 검증 검색 <span class="mono">{{$ac.SearchQueriesRun}}</span>회 ·
+            최초 원인부터 현재 단계·후속 침해 경로까지 추적
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          {{if $ac.Verified}}
+          <span class="pill pill-success"><span class="pill-dot"></span>근거 검증 완료</span>
+          {{else}}
+          <span class="pill pill-warning"><span class="pill-dot"></span>검증 경고 {{len $ac.VerificationWarnings}}건</span>
+          {{end}}
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="chain-summary-grid">
+          <div class="chain-rootcause-box">
+            <div class="chain-box-label">
+              <span>근본 원인 (Root Cause)</span>
+              <span class="pill pill-neutral">{{$ac.RootCause.Category}}</span>
+            </div>
+            <div class="chain-box-title">{{$ac.RootCause.Summary}}</div>
+            <div class="chain-box-meta">
+              <span>진입점: <strong class="mono">{{$ac.RootCause.EntryPoint}}</strong></span>
+              <span>· 신뢰도 <strong class="mono">{{pct $ac.RootCause.Confidence}}%</strong></span>
+              {{range $ac.RootCause.EvidenceIDs}}
+              <span class="cite-chip">{{.}}</span>
+              {{end}}
+            </div>
+          </div>
+          <div class="chain-status-banner">
+            <div class="chain-box-label">
+              <span>현재 진행 상태 (Current Stage)</span>
+              <span class="pill pill-info">Step {{$ac.CurrentStageIndex}} / {{len $ac.Stages}}</span>
+            </div>
+            <div class="chain-box-title">{{$ac.CurrentStatusSummary}}</div>
+          </div>
+        </div>
+
+        {{if $ac.VerificationWarnings}}
+        <div class="chain-warnings-box">
+          <strong>결정적 근거 검증(Anti-Hallucination) 경고:</strong>
+          <ul>
+            {{range $ac.VerificationWarnings}}
+            <li>{{.}}</li>
+            {{end}}
+          </ul>
+        </div>
+        {{end}}
+
+        <div class="chain-thread">
+          {{range $ac.Stages}}
+          <div class="chain-node node-{{.Status}} {{if .IsCurrent}}is-current{{end}}">
+            <div class="chain-marker">{{.Order}}</div>
+            <div class="chain-node-head">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="tag">{{.Phase}}</span>
+                <span class="chain-node-title">{{.Title}}</span>
+                {{if .IsCurrent}}
+                <span class="pill pill-critical"><span class="pill-dot"></span>CURRENT · 현재 탐지 단계</span>
+                {{end}}
+              </div>
+              <span class="pill {{chainStatusClass .Status}}">{{chainStatusLabel .Status}}</span>
+            </div>
+            <div class="chain-node-desc">{{.Description}}</div>
+            {{if or .EvidenceIDs .Indicators}}
+            <div class="chain-meta-row">
+              {{range .EvidenceIDs}}
+              <span class="cite-chip">근거: {{.}}</span>
+              {{end}}
+              {{range .Indicators}}
+              <span class="chain-indicator-chip">{{.}}</span>
+              {{end}}
+            </div>
+            {{end}}
+            {{if .Mitigation}}
+            <div class="chain-mitigation-box">
+              <strong>권고 대응:</strong> {{.Mitigation}}
+            </div>
+            {{end}}
+          </div>
+          {{end}}
+        </div>
+      </div>
+    </div>
+    {{else}}
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">실타래 공격 경로 및 근본 원인 분석 (Root Cause &amp; Attack Chain)</h2>
+          <div class="card-subtitle">아직 근본 원인·공격 경로 분석 데이터가 생성되지 않았습니다.</div>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="text-secondary" style="font-size:13px;">
+          우측 상단 <strong>AI 재분석 (Re-triage)</strong> 버튼을 실행하면 Splunk 교차 검색으로 근본 원인과 공격 경로를 실타래처럼 추적합니다.
+        </div>
+      </div>
+    </div>
+    {{end}}
+
     <!-- AI Triage Report with Formatted / Raw Tabs -->
     <div class="card" data-tabs>
       <div class="card-header">

@@ -42,6 +42,7 @@ import (
 	"logccino/internal/triage/collector"
 	"logccino/internal/triage/judge"
 	"logccino/internal/triage/rebuttal"
+	"logccino/internal/triage/rootcause"
 	"logccino/internal/web"
 )
 
@@ -205,6 +206,10 @@ func main() {
 	rebAgent.SetStore(st)
 	rebAgent.SetRedactFields(cfg.LLMRedactFields)
 	tEngine.SetRebuttalAgent(rebAgent)
+
+	rcAgent := rootcause.New(judgeCli, spClient, st)
+	rcAgent.SetRedactFields(cfg.LLMRedactFields)
+	tEngine.SetRootCauseAgent(rcAgent)
 
 	schemaPath := filepath.Join(activeRulesPath, "contracts", "rule.schema.json")
 	profilesDir := filepath.Join(activeRulesPath, "source_profiles")
@@ -935,8 +940,9 @@ func (s *Server) handleTicketDetailView(w http.ResponseWriter, r *http.Request) 
 
 	var view web.TicketDetailView
 	view.Ticket.ID = id
+	var attackChainJSON string
 	err := s.store.DB().QueryRow(`
-		SELECT alert_id, rule_id, rule_name, severity, entity_type, entity_value, status, COALESCE(verdict, ''), confidence, COALESCE(agent_report, ''), COALESCE(human_notes, ''), COALESCE(approved_by, ''), created_at, updated_at
+		SELECT alert_id, rule_id, rule_name, severity, entity_type, entity_value, status, COALESCE(verdict, ''), confidence, COALESCE(agent_report, ''), COALESCE(attack_chain_json, ''), COALESCE(human_notes, ''), COALESCE(approved_by, ''), created_at, updated_at
 		FROM tickets WHERE id = ?
 	`, id).Scan(
 		&view.Ticket.AlertID,
@@ -949,6 +955,7 @@ func (s *Server) handleTicketDetailView(w http.ResponseWriter, r *http.Request) 
 		&view.Ticket.Verdict,
 		&view.Ticket.Confidence,
 		&view.ReportRaw,
+		&attackChainJSON,
 		&view.HumanNotes,
 		&view.ApprovedBy,
 		&view.Ticket.CreatedAt,
@@ -958,6 +965,12 @@ func (s *Server) handleTicketDetailView(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+	if strings.TrimSpace(attackChainJSON) != "" {
+		var chain rootcause.AttackChain
+		if uErr := json.Unmarshal([]byte(attackChainJSON), &chain); uErr == nil && (len(chain.Stages) > 0 || chain.RootCause.Summary != "") {
+			view.AttackChain = &chain
+		}
 	}
 
 	evRows, err := s.store.DB().Query(`
@@ -1096,7 +1109,7 @@ func (s *Server) handleTicketRetriage(w http.ResponseWriter, r *http.Request) {
 		"entity_value": entityValue,
 	}
 
-	tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	tCtx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	if _, _, err := s.triageEngine.AnalyzeTicket(tCtx, id, alertID, ruleID, entityType, entityValue, alertData); err != nil {
 		http.Error(w, fmt.Sprintf("Re-triage error: %v", err), http.StatusInternalServerError)

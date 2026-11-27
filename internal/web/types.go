@@ -12,6 +12,7 @@ import (
 	"logccino/internal/mcp"
 	"logccino/internal/metrics"
 	"logccino/internal/skills"
+	"logccino/internal/triage/rootcause"
 )
 
 // Breadcrumb represents a single navigation segment in the sticky header.
@@ -136,13 +137,14 @@ type TicketsView struct {
 
 // TicketDetailView holds full triage, evidence, and HITL audit state.
 type TicketDetailView struct {
-	Ticket     TicketSummary
-	HumanNotes string
-	ApprovedBy string
-	UpdatedAt  time.Time
-	ReportRaw  string
-	Evidence   []EvidenceItem
-	ActionLogs []ActionLogItem
+	Ticket      TicketSummary
+	HumanNotes  string
+	ApprovedBy  string
+	UpdatedAt   time.Time
+	ReportRaw   string
+	AttackChain *rootcause.AttackChain
+	Evidence    []EvidenceItem
+	ActionLogs  []ActionLogItem
 }
 
 // RuleItem represents a parsed Detection-as-Code rule with its category folder.

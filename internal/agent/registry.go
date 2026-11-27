@@ -100,6 +100,19 @@ Separate confirmed observations from inferences clearly.`,
 Design resilient, low-false-positive SPL queries strictly constrained to valid Source Profile fields.
 Ensure stats/by clauses preserve entity_fields and suggest realistic tuning thresholds.`,
 		},
+		{
+			Name:              "rootcause-investigator",
+			Role:              "Root Cause & Attack-Chain Investigator",
+			Description:       "탐지된 인시던트의 최초 근본 원인을 Splunk 교차 검색으로 규명하고, 최초 원인부터 최종 침해사고까지의 공격 경로와 현재 진행 단계를 실타래처럼 추적",
+			Model:             "",
+			AllowedSkills:     "*",
+			AllowedMCPServers: "*",
+			MaxSteps:          4,
+			Enabled:           true,
+			SystemPrompt: `You are a Specialist Root Cause & Attack-Chain Investigator inside Logccino SOC.
+Trace every incident from its initial root cause through the observed current stage to potential final compromise using grounded Splunk searches (search_splunk) and pre-collected evidence.
+Never fabricate indicators, evidence IDs, or negative claims when evidence status is error/denied/timeout.`,
+		},
 	}
 
 	for _, sa := range defaults {
