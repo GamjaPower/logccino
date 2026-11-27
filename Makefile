@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 GO ?= go
-VERSION ?= v1.0.0
+VERSION ?= $(shell tr -d ' \t\r\n' < VERSION 2>/dev/null || echo v1.0.0)
 RELEASE_TARGETS ?= linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 RELEASE_CMDS := server dacctl loggen loaddata eval
 
@@ -94,7 +94,7 @@ release:
 		done; \
 		cp -r prompts "$${stage}/prompts"; \
 		tar --exclude='rules/build' --exclude='splunk/apps/*/local' --exclude='splunk/apps/*/metadata/local.meta' --exclude='*.tmp' -cf - rules splunk | tar -xf - -C "$${stage}"; \
-		cp docker-compose.yml Dockerfile .env.example Makefile README.md CHANGELOG.md "$${stage}/"; \
+		cp VERSION docker-compose.yml Dockerfile .env.example Makefile README.md CHANGELOG.md "$${stage}/"; \
 		if [ "$$os" = "windows" ]; then \
 			(cd dist && zip -rq "$${pkg}.zip" "$${pkg}") || exit 1; \
 		else \
