@@ -347,6 +347,65 @@
     });
   }
 
+  function initHoneycombPosture() {
+    const inspector = document.querySelector("[data-hex-inspector]");
+    const cells = document.querySelectorAll("[data-hex-cell]");
+    const filterBtns = document.querySelectorAll("[data-hex-filter]");
+    if (!cells.length) return;
+
+    function updateInspector(cell) {
+      if (!inspector) return;
+      const matrix = cell.getAttribute("data-hex-matrix") || "";
+      const id = cell.getAttribute("data-hex-id") || "";
+      const name = cell.getAttribute("data-hex-name") || "";
+      const tactic = cell.getAttribute("data-hex-tactic") || "";
+      const rules = cell.getAttribute("data-hex-rules") || "";
+      const status = cell.getAttribute("data-hex-status") || "";
+      const events = cell.getAttribute("data-hex-events") || "0";
+      const active = cell.getAttribute("data-hex-active") === "true";
+
+      inspector.textContent = "";
+      const domainEl = document.createElement("strong");
+      domainEl.textContent = "[" + matrix + "] ";
+      const titleEl = document.createElement("span");
+      titleEl.textContent = id + " · " + name + " (" + tactic + ") — ";
+      const statusEl = document.createElement("strong");
+      if (rules) {
+        statusEl.textContent = "매핑 규칙: " + rules;
+      } else if (status === "blindspot") {
+        statusEl.textContent = "사각지대 (24h " + events + "건 유입 · 규칙 없음 — 클릭하여 규칙 생성)";
+      } else {
+        statusEl.textContent = "미탐지 공백 (클릭하여 AI Rule Maker로 규칙 생성)";
+      }
+      inspector.appendChild(domainEl);
+      inspector.appendChild(titleEl);
+      inspector.appendChild(statusEl);
+      if (active && rules) {
+        const evEl = document.createElement("span");
+        evEl.textContent = " · 24h " + events + "건";
+        inspector.appendChild(evEl);
+      }
+    }
+
+    cells.forEach(function (cell) {
+      cell.addEventListener("mouseenter", function () { updateInspector(cell); });
+      cell.addEventListener("focus", function () { updateInspector(cell); });
+    });
+
+    filterBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const target = btn.getAttribute("data-hex-filter") || "all";
+        filterBtns.forEach(function (b) { b.classList.remove("active"); });
+        btn.classList.add("active");
+        cells.forEach(function (cell) {
+          const st = cell.getAttribute("data-hex-status") || "";
+          const match = target === "all" || st === target || (target === "candidate" && st === "blindspot");
+          cell.classList.toggle("is-dimmed", !match);
+        });
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initTheme();
     initMobileSidebar();
@@ -355,6 +414,7 @@
     initTableFilters();
     initViewToggles();
     initQuickSampleButtons();
+    initHoneycombPosture();
     setInterval(pollHealth, 30000);
   });
 

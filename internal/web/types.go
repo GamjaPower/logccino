@@ -278,6 +278,23 @@ type CoverageGapItem struct {
 	Intent        string
 }
 
+// CoverageHexCell represents a single technique or log-source hexagon in the honeycomb posture map.
+type CoverageHexCell struct {
+	MatrixKey     string
+	MatrixShort   string // ATT&CK, INSIDER, LOG
+	MatrixTitle   string
+	Tactic        string
+	TechniqueID   string
+	TechniqueName string
+	Status        string // covered, overlap, candidate, blindspot
+	RuleCount     int
+	RuleIDs       []string
+	DataActive    bool
+	EventCount    int
+	IsBlindSpot   bool
+	Href          string
+}
+
 // CoverageView holds detection coverage matrices.
 type CoverageView struct {
 	Matrices          []MatrixSummary
@@ -291,6 +308,8 @@ type CoverageView struct {
 	BlindSpotLogCount int
 	WeakAreas         []CoverageWeakArea
 	PriorityGaps      []CoverageGapItem
+	HexCells          []CoverageHexCell
+	HexRows           [][]CoverageHexCell
 }
 
 // RedTeamView holds the Red Team vulnerability intake view.

@@ -185,6 +185,14 @@ func TestRendererAllPages(t *testing.T) {
 					TotalTechs: 2, CoveredTechs: 1, TotalCovered: 1, GapTechs: 1, OverallPct: 50, BlindSpotLogCount: 1,
 					WeakAreas:    []CoverageWeakArea{{MatrixKey: "attack", MatrixTitle: "MITRE ATT&CK", AreaName: "Command and Control", Covered: 0, Total: 1, GapCount: 1, CoveredPct: 0}},
 					PriorityGaps: []CoverageGapItem{{MatrixKey: "attack", MatrixTitle: "MITRE ATT&CK", Tactic: "Command and Control", TechniqueID: "T1105", TechniqueName: "Ingress Tool Transfer", Reason: "전술 커버율 0% (전면 공백)", Priority: "high", Intent: "T1105"}},
+					HexCells: []CoverageHexCell{
+						{MatrixKey: "attack", MatrixShort: "ATT&CK", MatrixTitle: "MITRE ATT&CK", Tactic: "Exfiltration", TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Status: "covered", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Href: "/rules/DET-DLP-0001"},
+						{MatrixKey: "attack", MatrixShort: "ATT&CK", MatrixTitle: "MITRE ATT&CK", Tactic: "Command and Control", TechniqueID: "T1105", TechniqueName: "Ingress Tool Transfer", Status: "candidate", RuleCount: 0, Href: "/rulemaker?intent=T1105"},
+					},
+					HexRows: [][]CoverageHexCell{{
+						{MatrixKey: "attack", MatrixShort: "ATT&CK", MatrixTitle: "MITRE ATT&CK", Tactic: "Exfiltration", TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Status: "covered", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Href: "/rules/DET-DLP-0001"},
+						{MatrixKey: "attack", MatrixShort: "ATT&CK", MatrixTitle: "MITRE ATT&CK", Tactic: "Command and Control", TechniqueID: "T1105", TechniqueName: "Ingress Tool Transfer", Status: "candidate", RuleCount: 0, Href: "/rulemaker?intent=T1105"},
+					}},
 					Matrices: []MatrixSummary{{
 						Key: "attack", Title: "MITRE ATT&CK", Total: 2, Covered: 1, Candidate: 1, CoveredPct: 50,
 						Columns: []MatrixTacticColumn{
@@ -198,7 +206,7 @@ func TestRendererAllPages(t *testing.T) {
 					}},
 				},
 			},
-			want: "matrix-board",
+			want: "hex-hive",
 		},
 		{
 			page: "redteam",

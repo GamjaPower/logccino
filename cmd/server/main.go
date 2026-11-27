@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -1524,6 +1525,44 @@ func (s *Server) handleCoverageView(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		for _, c := range m.Cells {
+			matrixShort := map[string]string{
+				"attack":  "ATT&CK",
+				"insider": "INSIDER",
+				"logmon":  "LOG",
+			}[o.key]
+			if matrixShort == "" {
+				matrixShort = strings.ToUpper(o.key)
+			}
+			hexStatus := string(c.Status)
+			isBlindSpot := o.key == "logmon" && c.DataActive && c.RuleCount == 0
+			if isBlindSpot {
+				hexStatus = "blindspot"
+			}
+			var hexHref string
+			if len(c.RuleIDs) > 0 {
+				hexHref = fmt.Sprintf("/rules/%s", c.RuleIDs[0])
+			} else if o.key == "logmon" {
+				hexHref = fmt.Sprintf("/rulemaker?intent=%s", url.QueryEscape(fmt.Sprintf("Splunk index=%s 로그 소스 기반 보안 탐지 규칙을 생성해 줘.", c.TechniqueID)))
+			} else {
+				hexHref = fmt.Sprintf("/rulemaker?intent=%s", url.QueryEscape(fmt.Sprintf("%s (%s, 전술: %s) 위협 행위를 탐지하는 규칙을 생성해 줘.", c.TechniqueID, c.TechniqueName, c.Tactic)))
+			}
+			view.HexCells = append(view.HexCells, web.CoverageHexCell{
+				MatrixKey:     o.key,
+				MatrixShort:   matrixShort,
+				MatrixTitle:   o.title,
+				Tactic:        c.Tactic,
+				TechniqueID:   c.TechniqueID,
+				TechniqueName: c.TechniqueName,
+				Status:        hexStatus,
+				RuleCount:     c.RuleCount,
+				RuleIDs:       c.RuleIDs,
+				DataActive:    c.DataActive,
+				EventCount:    c.EventCount,
+				IsBlindSpot:   isBlindSpot,
+				Href:          hexHref,
+			})
+		}
 		if o.key == "logmon" {
 			if ms.Candidate > 0 {
 				view.WeakAreas = append(view.WeakAreas, web.CoverageWeakArea{
@@ -1618,6 +1657,8 @@ func (s *Server) handleCoverageView(w http.ResponseWriter, r *http.Request) {
 		return view.PriorityGaps[i].TechniqueID < view.PriorityGaps[j].TechniqueID
 	})
 
+	view.HexRows = packHoneycombRows(view.HexCells, 7, 6)
+
 	pd := s.basePageData(r.Context(), "커버리지 매트릭스", "Security Posture", "coverage", []web.Breadcrumb{
 		{Label: "Security Posture"},
 		{Label: "커버리지 매트릭스"},
@@ -1696,6 +1737,32 @@ func buildMatrixColumns(matrixKey string, cells []coverage.MatrixCell) []web.Mat
 		})
 	}
 	return cols
+}
+
+func packHoneycombRows(cells []web.CoverageHexCell, oddSize, evenSize int) [][]web.CoverageHexCell {
+	if len(cells) == 0 {
+		return nil
+	}
+	if oddSize <= 0 {
+		oddSize = 7
+	}
+	if evenSize <= 0 {
+		evenSize = 6
+	}
+	var rows [][]web.CoverageHexCell
+	for idx, rowNum := 0, 0; idx < len(cells); rowNum++ {
+		sz := oddSize
+		if rowNum%2 == 1 {
+			sz = evenSize
+		}
+		end := idx + sz
+		if end > len(cells) {
+			end = len(cells)
+		}
+		rows = append(rows, cells[idx:end])
+		idx = end
+	}
+	return rows
 }
 
 func (s *Server) handleRedTeamView(w http.ResponseWriter, r *http.Request) {

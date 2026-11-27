@@ -1488,52 +1488,289 @@ details summary {
 
 .coverage-posture-grid {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 22px;
-  align-items: center;
+  grid-template-columns: 310px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
 }
 
-.coverage-ring-box {
+/* 7-Hex Summary Beehive Flower */
+.hex-flower-panel {
   display: flex;
   flex-direction: column;
   align-items: center;
+  padding: 6px 4px;
+}
+
+.hex-flower {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0 10px;
+}
+
+.hex-flower-row {
+  display: flex;
   justify-content: center;
-  gap: 10px;
-  padding: 8px 0;
+  gap: 6px;
 }
 
-.coverage-ring-wrap {
+.hex-flower-row + .hex-flower-row {
+  margin-top: -22px;
+}
+
+.hex-tile {
+  width: 92px;
+  height: 104px;
+  flex: 0 0 auto;
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  padding: 2px;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  background: var(--border-strong);
+  transition: transform 0.16s ease;
   position: relative;
-  width: 124px;
-  height: 124px;
 }
 
-.coverage-ring {
-  width: 124px;
-  height: 124px;
+.hex-tile:hover {
+  transform: scale(1.06);
+  z-index: 6;
 }
 
-.coverage-ring-label {
-  position: absolute;
-  inset: 0;
+.hex-tile-inner {
+  width: 100%;
+  height: 100%;
+  clip-path: inherit;
+  background: var(--bg-surface-2);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
+  padding: 6px 6px;
+  gap: 2px;
 }
 
-.coverage-ring-pct {
-  font-size: 26px;
+.hex-tile-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.hex-tile-val {
+  font-size: 18px;
   font-weight: 800;
   line-height: 1.1;
   color: var(--text-primary);
 }
 
-.coverage-ring-sub {
+.hex-tile-sub {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.hex-tile.hex-hero {
+  background: var(--accent);
+}
+.hex-tile.hex-hero .hex-tile-inner {
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.24), rgba(99, 102, 241, 0.08)), var(--bg-surface);
+}
+.hex-tile.hex-hero .hex-tile-val {
+  font-size: 22px;
+  color: var(--accent);
+}
+
+.hex-tile.hex-domain {
+  background: rgba(99, 102, 241, 0.48);
+}
+.hex-tile.hex-domain .hex-tile-inner {
+  background: rgba(99, 102, 241, 0.08);
+}
+
+.hex-tile.hex-covered,
+.hex-cell.hex-covered {
+  background: rgba(34, 197, 94, 0.6);
+}
+.hex-tile.hex-covered .hex-tile-inner,
+.hex-cell.hex-covered .hex-cell-inner {
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.18), rgba(34, 197, 94, 0.08)), var(--bg-surface-2);
+}
+.hex-tile.hex-covered .hex-tile-val {
+  color: var(--success);
+}
+
+.hex-tile.hex-overlap,
+.hex-cell.hex-overlap {
+  background: rgba(245, 158, 11, 0.65);
+}
+.hex-tile.hex-overlap .hex-tile-inner,
+.hex-cell.hex-overlap .hex-cell-inner {
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.2), rgba(245, 158, 11, 0.08)), var(--bg-surface-2);
+}
+.hex-tile.hex-overlap .hex-tile-val {
+  color: var(--warning);
+}
+
+.hex-tile.hex-gap,
+.hex-cell.hex-candidate {
+  background: rgba(239, 68, 68, 0.55);
+}
+.hex-tile.hex-gap .hex-tile-inner,
+.hex-cell.hex-candidate .hex-cell-inner {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.16), rgba(239, 68, 68, 0.07)), var(--bg-surface-2);
+}
+.hex-tile.hex-gap .hex-tile-val {
+  color: var(--critical);
+}
+
+.hex-tile.hex-blindspot,
+.hex-cell.hex-blindspot {
+  background: #f43f5e;
+}
+.hex-tile.hex-blindspot .hex-tile-inner,
+.hex-cell.hex-blindspot .hex-cell-inner {
+  background: linear-gradient(180deg, rgba(244, 63, 94, 0.3), rgba(239, 68, 68, 0.14)), var(--bg-surface-2);
+}
+.hex-tile.hex-blindspot .hex-tile-val {
+  color: #fb7185;
+}
+
+/* Full Technique & Log-Source Honeycomb Hive */
+.hex-hive-panel {
+  min-width: 0;
+}
+
+.hex-hive-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.hex-hive-toolbar .filter-pill-btn {
+  padding: 4px 10px;
   font-size: 11.5px;
+}
+
+.hex-inspector {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hex-hive {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 4px 10px;
+  overflow-x: auto;
+}
+
+.hex-hive-row {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+
+.hex-hive-row + .hex-hive-row {
+  margin-top: -19px;
+}
+
+.hex-cell {
+  width: 78px;
+  height: 88px;
+  flex: 0 0 auto;
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  padding: 2px;
+  text-decoration: none !important;
+  transition: transform 0.15s ease, opacity 0.15s ease, filter 0.15s ease;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.hex-cell:hover,
+.hex-cell:focus-visible {
+  transform: scale(1.13);
+  z-index: 10;
+  outline: none;
+}
+
+.hex-cell.is-dimmed {
+  opacity: 0.18;
+  filter: grayscale(0.7);
+}
+
+.hex-cell-inner {
+  width: 100%;
+  height: 100%;
+  clip-path: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 4px;
+  text-align: center;
+}
+
+.hex-cell-domain {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   color: var(--text-muted);
-  margin-top: 2px;
+  text-transform: uppercase;
+}
+
+.hex-cell-id {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-primary);
+  max-width: 66px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hex-cell-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.22);
+  color: var(--text-primary);
+}
+
+.hex-cell.hex-candidate .hex-cell-badge {
+  color: var(--critical);
+}
+.hex-cell.hex-blindspot .hex-cell-badge {
+  color: #fb7185;
+}
+.hex-cell.hex-covered .hex-cell-badge {
+  color: var(--success);
+}
+.hex-cell.hex-overlap .hex-cell-badge {
+  color: var(--warning);
+}
+
+.hex-cell-sub {
+  font-size: 8.5px;
+  color: var(--text-secondary);
 }
 
 .matrix-bar-list {
