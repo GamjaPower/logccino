@@ -194,6 +194,18 @@ func TestRendererAllPages(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("login_standalone", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		r.RenderStandalone(rec, "login", LoginView{Next: "/tickets", Error: "Invalid credentials", Username: "admin"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for login standalone, got %d", rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "Logccino Enterprise SOC") || !strings.Contains(body, "Invalid credentials") {
+			t.Fatalf("login standalone missing expected text")
+		}
+	})
 }
 
 func TestMarkdownXSSAndFormatting(t *testing.T) {

@@ -30,7 +30,16 @@ type PageData struct {
 	SplunkHealthy   bool
 	SplunkURL       string
 	ScheduleNextRun string
+	CurrentUser     string
+	AuthEnabled     bool
 	Data            any
+}
+
+// LoginView holds standalone login page state.
+type LoginView struct {
+	Next     string
+	Error    string
+	Username string
 }
 
 // TicketSummary is a lightweight ticket row for tables and dashboards.

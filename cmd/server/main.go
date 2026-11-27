@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -17,6 +20,7 @@ import (
 
 	"logccino/internal/alerts"
 	"logccino/internal/assist"
+	"logccino/internal/auth"
 	"logccino/internal/config"
 	"logccino/internal/coverage"
 	"logccino/internal/dac/deployer"
@@ -41,7 +45,9 @@ type Server struct {
 	cfg             *config.Config
 	store           *store.Store
 	splunkCli       *splunk.Client
+	splunkDeployCli *splunk.Client
 	llmCli          llm.Client
+	authMgr         *auth.Manager
 	mux             *http.ServeMux
 	renderer        *web.Renderer
 	mu              sync.RWMutex
@@ -87,6 +93,10 @@ func (s *Server) setActiveRulesPath(p string) {
 	s.activeRulesPath = p
 }
 
+func (s *Server) activeBuildDir() string {
+	return filepath.Join(s.getActiveRulesPath(), "build")
+}
+
 func main() {
 	log.Println("[siem-agent] Starting SIEM AI Agent Web Server on TCP 5090...")
 
@@ -102,16 +112,36 @@ func main() {
 	}
 	defer st.Close()
 
+	roToken := ""
+	if cfg.SplunkROPassword == "" {
+		roToken = cfg.SplunkToken
+	}
 	spClient := splunk.NewClient(splunk.Config{
 		BaseURL:            cfg.SplunkMgmtURL,
 		HECURL:             cfg.SplunkHECURL,
 		Username:           cfg.SplunkROUser,
 		Password:           cfg.SplunkROPassword,
-		Token:              cfg.SplunkToken,
+		Token:              roToken,
 		HECToken:           cfg.SplunkHECToken,
 		InsecureSkipVerify: cfg.SplunkInsecureSkipVerify,
 		Timeout:            15 * time.Second,
 	})
+
+	deployToken := ""
+	if cfg.SplunkDeployPassword == "" {
+		deployToken = cfg.SplunkToken
+	}
+	spDeployClient := splunk.NewClient(splunk.Config{
+		BaseURL:            cfg.SplunkMgmtURL,
+		HECURL:             cfg.SplunkHECURL,
+		Username:           cfg.SplunkDeployUser,
+		Password:           cfg.SplunkDeployPassword,
+		Token:              deployToken,
+		HECToken:           cfg.SplunkHECToken,
+		InsecureSkipVerify: cfg.SplunkInsecureSkipVerify,
+		Timeout:            15 * time.Second,
+	})
+	log.Printf("[Config] Splunk Clients separated: ROUser=%s, DeployUser=%s, AuthEnabled=%v", cfg.SplunkROUser, cfg.SplunkDeployUser, cfg.AppAuthEnabled)
 
 	var llmCli llm.Client
 	if cfg.LLMProvider == "mock" {
@@ -197,10 +227,12 @@ func main() {
 	asEngine.SetStore(st)
 	asEngine.SetRedactFields(cfg.LLMRedactFields)
 	covEngine := coverage.New(activeRulesPath, spClient)
-	drEngine := drift.New(spClient, "siem_agent")
-	dep := deployer.New(spClient, val, st, "siem_agent")
+	drEngine := drift.New(spDeployClient, "siem_agent")
+	drEngine.SetStore(st)
+	dep := deployer.New(spDeployClient, val, st, "siem_agent")
 	poller := alerts.NewPoller(spClient, st, tEngine)
 	exfilDetector := dlp.NewDetector(cfg, spClient, activeRulesPath)
+	authMgr := auth.New(cfg.AppAuthEnabled, cfg.AppAdminUser, cfg.AppAdminPassword, cfg.AppSessionKey)
 
 	sched := datagen.NewScheduler(cfg)
 	// PostRunHook: 일일 데이터 생성 직후 정보유출 탐지 스캔 자동 실행 및 즉시 트리아지 연계
@@ -244,7 +276,9 @@ func main() {
 		cfg:             cfg,
 		store:           st,
 		splunkCli:       spClient,
+		splunkDeployCli: spDeployClient,
 		llmCli:          llmCli,
+		authMgr:         authMgr,
 		mux:             http.NewServeMux(),
 		renderer:        renderer,
 		llmStatus:       "checking",
@@ -269,7 +303,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:              cfg.AppListenAddr,
-		Handler:           srv.mux,
+		Handler:           authMgr.Middleware(srv.mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -334,11 +368,17 @@ func (s *Server) setupRoutes() {
 	// Static Embedded Assets
 	s.mux.Handle("GET /static/", web.StaticHandler())
 
+	// Auth
+	s.mux.HandleFunc("GET /login", s.handleLoginView)
+	s.mux.HandleFunc("POST /login", s.handleLoginSubmit)
+	s.mux.HandleFunc("POST /logout", s.handleLogout)
+
 	// Web UI
 	s.mux.HandleFunc("GET /", s.handleIndex)
 	s.mux.HandleFunc("GET /tickets", s.handleTicketsView)
 	s.mux.HandleFunc("GET /tickets/{id}", s.handleTicketDetailView)
 	s.mux.HandleFunc("POST /tickets/{id}/approve", s.handleApproveAction)
+	s.mux.HandleFunc("POST /tickets/{id}/retriage", s.handleTicketRetriage)
 	s.mux.HandleFunc("GET /rules", s.handleRulesView)
 	s.mux.HandleFunc("GET /rules/{id}", s.handleRuleDetailView)
 	s.mux.HandleFunc("GET /rulemaker", s.handleRuleMakerView)
@@ -346,6 +386,7 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("GET /changes", s.handleChangesView)
 	s.mux.HandleFunc("GET /changes/{id}", s.handleChangeDetailView)
 	s.mux.HandleFunc("POST /changes/{id}/deploy", s.handleChangeDeploy)
+	s.mux.HandleFunc("POST /changes/{id}/reject", s.handleChangeReject)
 	s.mux.HandleFunc("GET /deployments", s.handleDeploymentsView)
 	s.mux.HandleFunc("GET /drift", s.handleDriftView)
 	s.mux.HandleFunc("POST /drift/revert", s.handleDriftRevert)
@@ -429,7 +470,7 @@ func (s *Server) handleDACGitSync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rulesDir := filepath.Join(s.getActiveRulesPath(), "detections")
-	depRes, depErr := s.deployer.Deploy(ctx, rulesDir, "build/compiled", "git-sync")
+	depRes, depErr := s.deployer.Deploy(ctx, rulesDir, s.activeBuildDir(), "git-sync")
 	if depErr != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": depErr.Error(), "sync": syncRes})
@@ -568,7 +609,56 @@ func (s *Server) basePageData(ctx context.Context, title, section, activeNav str
 		SplunkHealthy:   splunkOK,
 		SplunkURL:       s.cfg.SplunkMgmtURL,
 		ScheduleNextRun: nextRun,
+		CurrentUser:     auth.UsernameFromContext(ctx),
+		AuthEnabled:     s.authMgr != nil && s.authMgr.Enabled(),
 	}
+}
+
+func safeNextRedirect(next string) string {
+	next = strings.TrimSpace(next)
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		return "/"
+	}
+	return next
+}
+
+func (s *Server) handleLoginView(w http.ResponseWriter, r *http.Request) {
+	next := safeNextRedirect(r.URL.Query().Get("next"))
+	if s.authMgr == nil || !s.authMgr.Enabled() {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
+	if _, ok := s.authMgr.AuthenticateRequest(r); ok {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
+	s.renderer.RenderStandalone(w, "login", web.LoginView{Next: next})
+}
+
+func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+	username := strings.TrimSpace(r.FormValue("username"))
+	password := r.FormValue("password")
+	next := safeNextRedirect(r.FormValue("next"))
+
+	if s.authMgr != nil && s.authMgr.VerifyCredentials(username, password) {
+		s.authMgr.SetSessionCookie(w, username)
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
+
+	w.WriteHeader(http.StatusUnauthorized)
+	s.renderer.RenderStandalone(w, "login", web.LoginView{
+		Next:     next,
+		Username: username,
+		Error:    "아이디 또는 비밀번호가 올바르지 않습니다.",
+	})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if s.authMgr != nil {
+		s.authMgr.ClearSessionCookie(w)
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 func (s *Server) loadRulesCatalog() []web.RuleItem {
@@ -856,26 +946,183 @@ func (s *Server) handleTicketDetailView(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleApproveAction(w http.ResponseWriter, r *http.Request) {
 	idStr := r.PathValue("id")
-	id, _ := strconv.Atoi(idStr)
-	action := r.FormValue("action")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid ticket id", http.StatusBadRequest)
+		return
+	}
+	action := strings.TrimSpace(r.FormValue("action"))
 	notes := strings.TrimSpace(r.FormValue("notes"))
 
+	allowedActions := map[string]bool{
+		"request_justification": true,
+		"block_ip":              true,
+		"block_domain":          true,
+		"isolate_endpoint":      true,
+		"tune_rule":             true,
+		"escalate":              true,
+		"dismiss_fp":            true,
+	}
+	if !allowedActions[action] {
+		http.Error(w, fmt.Sprintf("invalid action type: %s", action), http.StatusBadRequest)
+		return
+	}
+
+	var ruleID, ruleName, entityType, entityValue string
+	err = s.store.DB().QueryRow(`SELECT rule_id, rule_name, entity_type, entity_value FROM tickets WHERE id = ?`, id).
+		Scan(&ruleID, &ruleName, &entityType, &entityValue)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
 	target := "approved_entity"
-	var ev string
-	if err := s.store.DB().QueryRow(`SELECT entity_value FROM tickets WHERE id = ?`, id).Scan(&ev); err == nil && ev != "" {
-		target = ev
+	if entityValue != "" {
+		target = entityValue
+	}
+
+	actor := auth.UsernameFromContext(r.Context())
+	if actor == "" {
+		actor = "analyst"
+	}
+
+	details := notes
+	switch action {
+	case "tune_rule":
+		reqID := createTuningChangeRequest(s.store, s.getActiveRulesPath(), ruleID, ruleName, actor, notes)
+		if reqID != "" {
+			if details != "" {
+				details += " "
+			}
+			details += fmt.Sprintf("(Created CR: %s)", reqID)
+		}
+	case "block_ip", "block_domain":
+		if err := appendBlocklistEntry("./data/blocklist.csv", id, action, target, actor, notes); err == nil {
+			if details != "" {
+				details += " "
+			}
+			details += "(Recorded in data/blocklist.csv)"
+		}
 	}
 
 	_, _ = s.store.DB().Exec(`
 		INSERT INTO action_logs (ticket_id, action_type, target, approved_by, executed_at, status, details)
-		VALUES (?, ?, ?, 'analyst', CURRENT_TIMESTAMP, 'success', ?)
-	`, id, action, target, notes)
+		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, 'success', ?)
+	`, id, action, target, actor, details)
 
 	_, _ = s.store.DB().Exec(`
-		UPDATE tickets SET status = 'resolved', approved_by = 'analyst', human_notes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
-	`, notes, id)
+		UPDATE tickets SET status = 'resolved', approved_by = ?, human_notes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+	`, actor, notes, id)
 
 	http.Redirect(w, r, fmt.Sprintf("/tickets/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleTicketRetriage(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid ticket id", http.StatusBadRequest)
+		return
+	}
+	var alertID, ruleID, ruleName, severity, entityType, entityValue string
+	err = s.store.DB().QueryRow(`
+		SELECT alert_id, rule_id, rule_name, severity, entity_type, entity_value
+		FROM tickets WHERE id = ?
+	`, id).Scan(&alertID, &ruleID, &ruleName, &severity, &entityType, &entityValue)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	_, _ = s.store.DB().Exec(`UPDATE tickets SET status = 'collecting', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id)
+
+	alertData := map[string]any{
+		"alert_id":     alertID,
+		"rule_id":      ruleID,
+		"rule_name":    ruleName,
+		"severity":     severity,
+		"entity_type":  entityType,
+		"entity_value": entityValue,
+	}
+
+	tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	if _, _, err := s.triageEngine.AnalyzeTicket(tCtx, id, alertID, ruleID, entityType, entityValue, alertData); err != nil {
+		http.Error(w, fmt.Sprintf("Re-triage error: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	http.Redirect(w, r, fmt.Sprintf("/tickets/%d", id), http.StatusSeeOther)
+}
+
+func createTuningChangeRequest(st *store.Store, rulesBaseDir, ruleID, ruleName, actor, notes string) string {
+	if st == nil || st.DB() == nil || ruleID == "" {
+		return ""
+	}
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	reqID := fmt.Sprintf("CR-%s-%s", time.Now().Format("20060102"), hex.EncodeToString(b))
+
+	var yamlContent string
+	_ = filepath.Walk(filepath.Join(rulesBaseDir, "detections"), func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() && (info.Name() == ruleID+".yaml" || info.Name() == ruleID+".yml") {
+			if raw, rErr := os.ReadFile(p); rErr == nil {
+				yamlContent = string(raw)
+			}
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if strings.TrimSpace(yamlContent) == "" {
+		yamlContent = fmt.Sprintf("# Tuning requested for %s\n# Analyst notes: %s\n", ruleID, notes)
+	} else if notes != "" {
+		yamlContent = fmt.Sprintf("# Analyst Tuning Note: %s\n%s", notes, yamlContent)
+	}
+
+	comments, _ := json.Marshal([]map[string]string{{
+		"category": "tuning_request",
+		"severity": "info",
+		"target":   "exceptions",
+		"comment":  notes,
+	}})
+
+	_, err := st.DB().Exec(`
+		INSERT INTO change_requests (request_id, rule_id, rule_name, diff_content, ai_review_comments_json, status, author, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, 'open', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, reqID, ruleID, ruleName+" (Tuning)", yamlContent, string(comments), actor)
+	if err != nil {
+		return ""
+	}
+	return reqID
+}
+
+func appendBlocklistEntry(csvPath string, ticketID int, action, target, actor, notes string) error {
+	if err := os.MkdirAll(filepath.Dir(csvPath), 0755); err != nil {
+		return err
+	}
+	_, statErr := os.Stat(csvPath)
+	isNew := os.IsNotExist(statErr)
+
+	f, err := os.OpenFile(csvPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	w := csv.NewWriter(f)
+	if isNew {
+		_ = w.Write([]string{"timestamp", "ticket_id", "action", "target", "approved_by", "notes"})
+	}
+	_ = w.Write([]string{
+		time.Now().UTC().Format(time.RFC3339),
+		strconv.Itoa(ticketID),
+		action,
+		target,
+		actor,
+		notes,
+	})
+	w.Flush()
+	return w.Error()
 }
 
 func (s *Server) handleRulesView(w http.ResponseWriter, r *http.Request) {
@@ -1003,25 +1250,58 @@ func (s *Server) handleChangeDetailView(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleChangeDeploy(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var ruleID, ruleName, diffContent, author string
-	_ = s.store.DB().QueryRow(`SELECT rule_id, rule_name, diff_content, author FROM change_requests WHERE request_id = ?`, id).
-		Scan(&ruleID, &ruleName, &diffContent, &author)
+	var ruleID, ruleName, diffContent, author, status string
+	err := s.store.DB().QueryRow(`SELECT rule_id, rule_name, diff_content, author, status FROM change_requests WHERE request_id = ?`, id).
+		Scan(&ruleID, &ruleName, &diffContent, &author, &status)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if status != "open" {
+		http.Error(w, fmt.Sprintf("Change request %s is already %s", id, status), http.StatusConflict)
+		return
+	}
+
+	actor := auth.UsernameFromContext(r.Context())
+	if actor == "" {
+		actor = "approver"
+	}
 
 	if s.gitMgr != nil && ruleID != "" && strings.TrimSpace(diffContent) != "" {
 		cat := ruleCategoryFromID(ruleID)
 		msg := fmt.Sprintf("feat(dac): deploy %s (%s)", ruleID, ruleName)
 		if _, err := s.gitMgr.SaveAndCommitRule(r.Context(), cat, ruleID, diffContent, author, msg); err != nil {
-			log.Printf("[DaC Git] Save/commit warning for %s: %v", ruleID, err)
+			http.Error(w, fmt.Sprintf("DaC Git save/commit error for %s: %v", ruleID, err), http.StatusInternalServerError)
+			return
 		}
 	}
 
-	_, err := s.deployer.Deploy(r.Context(), filepath.Join(s.getActiveRulesPath(), "detections"), "build/compiled", "approver")
+	_, err = s.deployer.Deploy(r.Context(), filepath.Join(s.getActiveRulesPath(), "detections"), s.activeBuildDir(), actor)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Deploy error: %v", err), http.StatusInternalServerError)
 		return
 	}
-	_, _ = s.store.DB().Exec(`UPDATE change_requests SET status = 'deployed' WHERE request_id = ?`, id)
+	_, _ = s.store.DB().Exec(`UPDATE change_requests SET status = 'deployed', reviewed_by = ?, updated_at = CURRENT_TIMESTAMP WHERE request_id = ?`, actor, id)
 	http.Redirect(w, r, "/deployments", http.StatusSeeOther)
+}
+
+func (s *Server) handleChangeReject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var status string
+	if err := s.store.DB().QueryRow(`SELECT status FROM change_requests WHERE request_id = ?`, id).Scan(&status); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if status != "open" {
+		http.Error(w, fmt.Sprintf("Change request %s is already %s", id, status), http.StatusConflict)
+		return
+	}
+	actor := auth.UsernameFromContext(r.Context())
+	if actor == "" {
+		actor = "reviewer"
+	}
+	_, _ = s.store.DB().Exec(`UPDATE change_requests SET status = 'rejected', reviewed_by = ?, updated_at = CURRENT_TIMESTAMP WHERE request_id = ?`, actor, id)
+	http.Redirect(w, r, fmt.Sprintf("/changes/%s", id), http.StatusSeeOther)
 }
 
 func ruleCategoryFromID(ruleID string) string {
@@ -1067,7 +1347,7 @@ func (s *Server) handleDeploymentsView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDriftView(w http.ResponseWriter, r *http.Request) {
-	drifts, _ := s.driftEngine.Detect(r.Context(), "build/compiled")
+	drifts, _ := s.driftEngine.Detect(r.Context(), s.activeBuildDir())
 	pd := s.basePageData(r.Context(), "형상 드리프트", "Detection Engineering", "drift", []web.Breadcrumb{
 		{Label: "Detection Engineering"},
 		{Label: "형상 드리프트"},
@@ -1081,7 +1361,10 @@ func (s *Server) handleDriftView(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDriftRevert(w http.ResponseWriter, r *http.Request) {
 	searchName := r.FormValue("search")
-	_ = s.driftEngine.Revert(r.Context(), "build/compiled", searchName)
+	if err := s.driftEngine.Revert(r.Context(), s.activeBuildDir(), searchName); err != nil {
+		http.Error(w, fmt.Sprintf("Drift revert error: %v", err), http.StatusInternalServerError)
+		return
+	}
 	http.Redirect(w, r, "/drift", http.StatusSeeOther)
 }
 
@@ -1179,10 +1462,14 @@ func (s *Server) handleRedTeamView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRedTeamSubmit(w http.ResponseWriter, r *http.Request) {
-	url := r.FormValue("url")
+	targetURL := r.FormValue("url")
 	param := r.FormValue("param")
 	vuln := r.FormValue("vuln")
-	cr, err := s.ruleMaker.HandleRedTeamSubmission(r.Context(), url, param, vuln)
+	ttlDays, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("ttl_days")))
+	if ttlDays <= 0 {
+		ttlDays = 14
+	}
+	cr, err := s.ruleMaker.HandleRedTeamSubmissionWithTTL(r.Context(), targetURL, param, vuln, ttlDays)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

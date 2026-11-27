@@ -44,8 +44,8 @@ func Collect(db *sql.DB) (*Summary, error) {
 	// 2. 배포 횟수
 	_ = db.QueryRow(`SELECT count(*) FROM deployments`).Scan(&s.TotalDeployments)
 
-	// 3. 드리프트 발생 횟수
-	_ = db.QueryRow(`SELECT count(*) FROM drift_logs`).Scan(&s.TotalDrifts)
+	// 3. 미해결 드리프트 발생 횟수
+	_ = db.QueryRow(`SELECT count(*) FROM drift_logs WHERE resolved = 0`).Scan(&s.TotalDrifts)
 
 	// 4. AI 판정 vs 분석가 최종 조치 일치율 (action_logs 최신 승인 조치 기준)
 	var matched, mismatched int

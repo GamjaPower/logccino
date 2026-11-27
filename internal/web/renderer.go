@@ -14,7 +14,8 @@ import (
 // Renderer compiles embedded Go html/templates with isolated per-page template
 // sets so {{define "content"}} blocks never collide across routes.
 type Renderer struct {
-	templates map[string]*template.Template
+	templates  map[string]*template.Template
+	standalone map[string]*template.Template
 }
 
 var pageNames = []string{
@@ -67,7 +68,19 @@ func NewRenderer() (*Renderer, error) {
 		templates[name] = t
 	}
 
-	return &Renderer{templates: templates}, nil
+	standalone := make(map[string]*template.Template)
+	for _, name := range []string{"login"} {
+		t, err := template.New(name+".html").Funcs(funcMap).ParseFS(
+			TemplateFS,
+			fmt.Sprintf("templates/%s.html", name),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("parse standalone template %s: %w", name, err)
+		}
+		standalone[name] = t
+	}
+
+	return &Renderer{templates: templates, standalone: standalone}, nil
 }
 
 // Render executes the named page template into a buffer before writing HTTP headers
@@ -81,6 +94,25 @@ func (r *Renderer) Render(w http.ResponseWriter, page string, data PageData) {
 
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout.html", data); err != nil {
+		http.Error(w, fmt.Sprintf("template render error (%s): %v", page, err), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = buf.WriteTo(w)
+}
+
+// RenderStandalone executes a standalone template (e.g. login) without the layout chrome.
+func (r *Renderer) RenderStandalone(w http.ResponseWriter, page string, data any) {
+	t, ok := r.standalone[page]
+	if !ok {
+		http.Error(w, fmt.Sprintf("standalone template not found: %s", page), http.StatusInternalServerError)
+		return
+	}
+
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
 		http.Error(w, fmt.Sprintf("template render error (%s): %v", page, err), http.StatusInternalServerError)
 		return
 	}
@@ -162,7 +194,7 @@ func statusClass(s string) string {
 		return "pill-warning"
 	case "collecting", "experimental", "checking", "temporary":
 		return "pill-info"
-	case "error", "rolled_back", "failed", "overlap", "deprecated", "key_invalid", "unreachable":
+	case "error", "rolled_back", "failed", "rejected", "overlap", "deprecated", "key_invalid", "unreachable":
 		return "pill-critical"
 	default:
 		return "pill-neutral"
@@ -193,6 +225,8 @@ func statusLabel(s string) string {
 		return "Open"
 	case "deployed":
 		return "Deployed"
+	case "rejected":
+		return "Rejected"
 	case "covered":
 		return "Covered"
 	case "overlap":

@@ -10,7 +10,7 @@ severity: high
 mitre:
   attack: [T1567, T1567.002]
   atlas: []
-matrices: [insider, attack]
+matrices: [insider, attack, IT-EXF-01]
 data_sources:
   - index: dlp
     required_fields: [user, destination_domain, file_name, bytes_out, action]

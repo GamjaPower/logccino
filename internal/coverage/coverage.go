@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -29,6 +31,8 @@ type MatrixCell struct {
 	RuleCount     int        `json:"rule_count"`
 	RuleIDs       []string   `json:"rule_ids"`
 	Status        CellStatus `json:"status"`
+	EventCount    int        `json:"event_count,omitempty"`
+	DataActive    bool       `json:"data_active,omitempty"`
 }
 
 type MatrixResult struct {
@@ -95,7 +99,7 @@ func (e *Engine) generateAttackMatrix(rules []*schema.Rule) *MatrixResult {
 	ruleTechMap := make(map[string][]string)
 	for _, r := range rules {
 		for _, t := range r.Mitre.Attack {
-			ruleTechMap[t] = append(ruleTechMap[t], r.ID)
+			ruleTechMap[t] = appendUnique(ruleTechMap[t], r.ID)
 		}
 	}
 
@@ -139,9 +143,21 @@ func (e *Engine) generateInsiderMatrix(rules []*schema.Rule) *MatrixResult {
 
 	ruleMap := make(map[string][]string)
 	for _, r := range rules {
+		hasExplicit := false
+		inInsiderMatrix := strings.HasPrefix(strings.ToUpper(r.ID), "DET-DLP-")
 		for _, m := range r.Matrices {
 			if strings.HasPrefix(m, "IT-") {
-				ruleMap[m] = append(ruleMap[m], r.ID)
+				ruleMap[m] = appendUnique(ruleMap[m], r.ID)
+				hasExplicit = true
+			} else if strings.EqualFold(m, "insider") {
+				inInsiderMatrix = true
+			}
+		}
+
+		// 명시적 IT-* 코드가 없더라도 insider/DLP 규칙이면 ATT&CK 기법·데이터소스 기준으로 매핑
+		if !hasExplicit && inInsiderMatrix {
+			for _, itID := range inferInsiderTechniques(r) {
+				ruleMap[itID] = appendUnique(ruleMap[itID], r.ID)
 			}
 		}
 	}
@@ -170,13 +186,70 @@ func (e *Engine) generateInsiderMatrix(rules []*schema.Rule) *MatrixResult {
 	return &MatrixResult{Name: "Insider Threat Exfiltration Matrix", Cells: cells}
 }
 
+func inferInsiderTechniques(r *schema.Rule) []string {
+	var matched []string
+	for _, att := range r.Mitre.Attack {
+		switch {
+		case strings.HasPrefix(att, "T1567"):
+			matched = appendUnique(matched, "IT-EXF-01")
+		case strings.HasPrefix(att, "T1048"):
+			matched = appendUnique(matched, "IT-EXF-03")
+		case strings.HasPrefix(att, "T1052"):
+			matched = appendUnique(matched, "IT-EXF-02")
+		case strings.HasPrefix(att, "T1560"):
+			matched = appendUnique(matched, "IT-STG-01")
+		case strings.HasPrefix(att, "T1074"):
+			matched = appendUnique(matched, "IT-STG-02")
+		case strings.HasPrefix(att, "T1005"), strings.HasPrefix(att, "T1119"):
+			matched = appendUnique(matched, "IT-COL-01")
+		case strings.HasPrefix(att, "T1213"):
+			matched = appendUnique(matched, "IT-COL-02")
+		}
+	}
+	for _, ds := range r.DataSources {
+		switch strings.ToLower(ds.Index) {
+		case "dlp":
+			matched = appendUnique(matched, "IT-EXF-01")
+		case "proxy":
+			matched = appendUnique(matched, "IT-EXF-03")
+		}
+	}
+	return matched
+}
+
+func appendUnique(list []string, item string) []string {
+	for _, existing := range list {
+		if existing == item {
+			return list
+		}
+	}
+	return append(list, item)
+}
+
 func (e *Engine) generateLogMonMatrix(ctx context.Context, rules []*schema.Rule) *MatrixResult {
 	indexes := []string{"waf", "edr", "fw", "svc", "dlp", "proxy", "ids"}
 	indexRuleCount := make(map[string][]string)
 	for _, r := range rules {
 		for _, ds := range r.DataSources {
-			indexRuleCount[ds.Index] = append(indexRuleCount[ds.Index], r.ID)
+			indexRuleCount[ds.Index] = appendUnique(indexRuleCount[ds.Index], r.ID)
 		}
+	}
+
+	// Splunk 실데이터 최근 24시간 유입 건수 조회 (타임아웃 시 렌더링 영향 없도록 무시)
+	liveCounts := make(map[string]int)
+	if e.splunkCli != nil {
+		qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		spl := "| tstats count where index IN (waf,edr,fw,svc,dlp,proxy,ids) by index"
+		if rows, err := e.splunkCli.Export(qCtx, spl, "-24h", "now", 20); err == nil {
+			for _, row := range rows {
+				idxName, _ := row["index"].(string)
+				cnt := parseIntValue(row["count"])
+				if idxName != "" && cnt > 0 {
+					liveCounts[idxName] = cnt
+				}
+			}
+		}
+		cancel()
 	}
 
 	var cells []MatrixCell
@@ -188,6 +261,7 @@ func (e *Engine) generateLogMonMatrix(ctx context.Context, rules []*schema.Rule)
 		} else if len(rIDs) > 1 {
 			status = StatusOverlap
 		}
+		cnt := liveCounts[idx]
 		cells = append(cells, MatrixCell{
 			TechniqueID:   idx,
 			TechniqueName: fmt.Sprintf("Index: %s", idx),
@@ -195,7 +269,24 @@ func (e *Engine) generateLogMonMatrix(ctx context.Context, rules []*schema.Rule)
 			RuleCount:     len(rIDs),
 			RuleIDs:       rIDs,
 			Status:        status,
+			EventCount:    cnt,
+			DataActive:    cnt > 0,
 		})
 	}
 	return &MatrixResult{Name: "Log Monitoring Coverage", Cells: cells}
+}
+
+func parseIntValue(v any) int {
+	switch val := v.(type) {
+	case int:
+		return val
+	case int64:
+		return int(val)
+	case float64:
+		return int(val)
+	case string:
+		n, _ := strconv.Atoi(strings.TrimSpace(val))
+		return n
+	}
+	return 0
 }

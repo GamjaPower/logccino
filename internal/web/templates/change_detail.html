@@ -8,16 +8,21 @@
       <span class="pill {{statusClass $c.Status}}"><span class="pill-dot"></span>{{statusLabel $c.Status}}</span>
     </div>
     <h1 class="page-title">{{$c.RuleName}} <span class="mono text-muted" style="font-size:15px;">({{$c.RuleID}})</span></h1>
-    <p class="page-subtitle">Author: <span class="tag">{{$c.Author}}</span> · Created: <span class="mono">{{formatTime $c.CreatedAt}}</span></p>
+    <p class="page-subtitle">Author: <span class="tag">{{$c.Author}}</span>{{if $c.ReviewedBy}} · Reviewed By: <span class="tag">{{$c.ReviewedBy}}</span>{{end}} · Created: <span class="mono">{{formatTime $c.CreatedAt}}</span></p>
   </div>
   <div class="page-actions">
     <a href="/changes" class="btn btn-secondary">← 목록으로</a>
+    {{if eq $c.Status "open"}}
+    <form method="POST" action="/changes/{{$c.RequestID}}/reject" style="display:inline;">
+      <button type="submit" class="btn btn-danger">거절 (Reject)</button>
+    </form>
     <form method="POST" action="/changes/{{$c.RequestID}}/deploy" style="display:inline;">
       <button type="submit" class="btn btn-success">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
         <span>승인 및 Splunk 운영 배포</span>
       </button>
     </form>
+    {{end}}
   </div>
 </div>
 

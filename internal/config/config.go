@@ -28,6 +28,7 @@ type Config struct {
 	SplunkDeployPassword string
 
 	AppListenAddr    string
+	AppAuthEnabled   bool
 	AppAdminUser     string
 	AppAdminPassword string
 	AppSessionKey    string
@@ -98,6 +99,7 @@ func Load(envPath string) (*Config, error) {
 		SplunkDeployPassword: getEnv("SPLUNK_DEPLOY_PASSWORD", getEnv("SPLUNK_PASSWORD", "")),
 
 		AppListenAddr:    getEnv("APP_LISTEN_ADDR", ":5090"),
+		AppAuthEnabled:   getEnv("APP_AUTH_ENABLED", "true") == "true",
 		AppAdminUser:     getEnv("APP_ADMIN_USER", "admin"),
 		AppAdminPassword: getEnv("APP_ADMIN_PASSWORD", "admin123456!"),
 		AppSessionKey:    getEnv("APP_SESSION_KEY", "super-secret-session-key-32chars!!"),

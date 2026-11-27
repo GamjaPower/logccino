@@ -147,6 +147,15 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
             <span>DLP 스캔</span>
           </button>
+          {{if and .AuthEnabled .CurrentUser}}
+          <span class="telemetry-pill hide-sm" title="Authenticated Operator">
+            <span class="status-dot ok"></span>
+            <span class="mono">{{.CurrentUser}}</span>
+          </span>
+          <form method="POST" action="/logout" style="display:inline;">
+            <button type="submit" class="btn btn-secondary btn-sm">로그아웃</button>
+          </form>
+          {{end}}
           <button id="theme-toggle-btn" class="icon-btn" type="button" title="Toggle Dark / Light Mode" aria-label="Toggle Theme">
             <svg id="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
             <svg id="theme-icon-moon" style="display:none;" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>

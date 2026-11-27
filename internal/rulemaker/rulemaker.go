@@ -299,10 +299,49 @@ func generateCRID() string {
 }
 
 func (e *Engine) HandleRedTeamSubmission(ctx context.Context, targetURL, param, vulnType string) (*ChangeRequest, error) {
-	intent := fmt.Sprintf("Create a temporary hotfix detection rule for reported vulnerability: %s on target URL %s (parameter: %s).", vulnType, targetURL, param)
+	return e.HandleRedTeamSubmissionWithTTL(ctx, targetURL, param, vulnType, 14)
+}
+
+func (e *Engine) HandleRedTeamSubmissionWithTTL(ctx context.Context, targetURL, param, vulnType string, ttlDays int) (*ChangeRequest, error) {
+	if ttlDays <= 0 {
+		ttlDays = 14
+	}
+	if ttlDays > 90 {
+		ttlDays = 90
+	}
+	expiresAt := time.Now().UTC().AddDate(0, 0, ttlDays).Format(time.RFC3339)
+
+	intent := fmt.Sprintf(
+		"Create a temporary hotfix detection rule (status: temporary, expires_at: %q) for reported vulnerability: %s on target URL %s (parameter: %s).",
+		expiresAt, vulnType, targetURL, param,
+	)
 	cr, err := e.GenerateRule(ctx, intent, "redteam-bot")
 	if err != nil {
 		return nil, err
+	}
+
+	var r schema.Rule
+	if err := yaml.Unmarshal([]byte(cr.RuleYAML), &r); err == nil {
+		r.Status = "temporary"
+		r.ExpiresAt = &expiresAt
+		if r.LinkedCase == nil || *r.LinkedCase == "" {
+			lc := fmt.Sprintf("redteam:%s", param)
+			r.LinkedCase = &lc
+		}
+		if e.validator != nil {
+			if vRes, vErr := e.validator.Validate(ctx, &r, false); vErr != nil || vRes == nil || !vRes.Valid {
+				return nil, fmt.Errorf("enforced temporary rule failed validation: %v", vErr)
+			}
+		}
+		if updatedBytes, mErr := yaml.Marshal(&r); mErr == nil {
+			cr.RuleYAML = string(updatedBytes)
+			if e.store != nil {
+				_, _ = e.store.DB().Exec(
+					`UPDATE change_requests SET diff_content = ?, updated_at = CURRENT_TIMESTAMP WHERE request_id = ?`,
+					cr.RuleYAML, cr.ID,
+				)
+			}
+		}
 	}
 	return cr, nil
 }

@@ -9,7 +9,7 @@ severity: high
 mitre:
   attack: [T1048, T1048.003]
   atlas: []
-matrices: [attack]
+matrices: [insider, attack, IT-EXF-03]
 data_sources:
   - index: proxy
     required_fields: [user, destination_domain, bytes_out, src_ip]

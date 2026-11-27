@@ -120,8 +120,17 @@ func (d *ExfilDetector) RunScan(ctx context.Context) (*DetectionSummary, error) 
 				alertEvent[k] = v
 			}
 
-			rawBytes, _ := json.Marshal(alertEvent)
-			if err := d.splunkCli.IngestRaw(ctx, "soc_alerts", "soc:alert", string(rawBytes)); err != nil {
+			if d.splunkCli.HECToken != "" {
+				err = d.splunkCli.SendHEC(ctx, []splunk.HECEvent{{
+					Index:      "soc_alerts",
+					Sourcetype: "soc:alert",
+					Event:      alertEvent,
+				}})
+			} else {
+				rawBytes, _ := json.Marshal(alertEvent)
+				err = d.splunkCli.IngestRaw(ctx, "soc_alerts", "soc:alert", string(rawBytes))
+			}
+			if err != nil {
 				log.Printf("[DLP Detector] Failed to ingest alert %s: %v", alertID, err)
 			} else {
 				summary.AlertsEmitted++

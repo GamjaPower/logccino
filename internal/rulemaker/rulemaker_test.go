@@ -183,3 +183,49 @@ entity_fields: [src_ip]
 		t.Errorf("Expected error message to contain last errors details, got: %v", err)
 	}
 }
+
+func TestRedTeamEnforcesTemporaryTTL(t *testing.T) {
+	schemaPath := filepath.Join("..", "..", "rules", "contracts", "rule.schema.json")
+	profilesDir := filepath.Join("..", "..", "rules", "source_profiles")
+	v, err := validator.New(schemaPath, profilesDir, nil)
+	if err != nil {
+		t.Fatalf("Failed to initialize validator: %v", err)
+	}
+
+	prodRuleYAML := `
+id: DET-WEB-0123
+name: RedTeam Auth Probe
+version: 1
+status: production
+owner: redteam
+intent: Detect exploitation attempts against auth endpoint
+severity: high
+data_sources:
+  - index: waf
+    required_fields: [src_ip, uri_path]
+search: index=waf uri_path="/v1/auth/login" | stats count by src_ip
+schedule:
+  cron: "*/5 * * * *"
+  earliest: -15m
+  latest: now
+entity_fields: [src_ip]
+expires_at: null
+`
+	mockCli := llm.NewMockClient()
+	mockCli.Responses = []llm.Response{
+		{Content: "```yaml\n" + prodRuleYAML + "\n```"},
+		{Content: `[{"category": "field_coverage", "severity": "info", "target": "search", "comment": "Valid."}]`},
+	}
+
+	engine := NewEngine(mockCli, v, nil, filepath.Join("..", "..", "rules"), 3)
+	cr, err := engine.HandleRedTeamSubmissionWithTTL(context.Background(), "https://api.corp/v1/auth/login", "user_token", "SQLi", 7)
+	if err != nil {
+		t.Fatalf("HandleRedTeamSubmissionWithTTL failed: %v", err)
+	}
+	if !strings.Contains(cr.RuleYAML, "status: temporary") {
+		t.Errorf("Expected forced status: temporary in YAML, got:\n%s", cr.RuleYAML)
+	}
+	if strings.Contains(cr.RuleYAML, "expires_at: null") || !strings.Contains(cr.RuleYAML, "expires_at:") {
+		t.Errorf("Expected non-null expires_at TTL in YAML, got:\n%s", cr.RuleYAML)
+	}
+}

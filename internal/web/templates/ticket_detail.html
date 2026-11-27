@@ -19,6 +19,9 @@
   </div>
   <div class="page-actions">
     <a href="/tickets" class="btn btn-secondary">← 티켓 목록</a>
+    <form method="POST" action="/tickets/{{$t.ID}}/retriage" style="display:inline;" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='AI 재분석 중...';">
+      <button type="submit" class="btn btn-secondary">AI 재분석 (Re-triage)</button>
+    </form>
   </div>
 </div>
 

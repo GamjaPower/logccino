@@ -26,6 +26,14 @@
           <label class="form-label" for="rt-vuln">취약점 유형 및 악용 시나리오</label>
           <input id="rt-vuln" type="text" name="vuln" class="form-control" required placeholder="SQL Injection in auth token probe">
         </div>
+        <div class="form-group">
+          <label class="form-label" for="rt-ttl">임시 규칙 만료 기간 (TTL)</label>
+          <select id="rt-ttl" name="ttl_days" class="form-control">
+            <option value="7">7일 후 자동 만료</option>
+            <option value="14" selected>14일 후 자동 만료 (기본)</option>
+            <option value="30">30일 후 자동 만료</option>
+          </select>
+        </div>
         <button type="submit" class="btn btn-primary">임시 헌팅 규칙 초안(CR) 생성</button>
       </form>
     </div>
