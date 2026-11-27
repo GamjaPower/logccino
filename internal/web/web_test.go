@@ -107,7 +107,7 @@ func TestRendererAllPages(t *testing.T) {
 		},
 		{
 			page: "rulemaker",
-			data: PageData{Title: "Rule Maker", ActiveNav: "rulemaker"},
+			data: PageData{Title: "Rule Maker", ActiveNav: "rulemaker", Data: RuleMakerView{PrefillIntent: "T1105 detect"}},
 			want: "AI Rule Maker",
 		},
 		{
@@ -164,10 +164,17 @@ func TestRendererAllPages(t *testing.T) {
 				Title: "Coverage", ActiveNav: "coverage",
 				Data: CoverageView{
 					TotalTechs: 1, CoveredTechs: 1, OverallPct: 100,
-					Matrices: []MatrixSummary{{Key: "attack", Title: "MITRE ATT&CK", Total: 1, Covered: 1, CoveredPct: 100, Result: &coverage.MatrixResult{Name: "MITRE", Cells: []coverage.MatrixCell{{TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Tactic: "Exfiltration", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Status: coverage.StatusCovered}}}}},
+					Matrices: []MatrixSummary{{
+						Key: "attack", Title: "MITRE ATT&CK", Total: 1, Covered: 1, CoveredPct: 100,
+						Columns: []MatrixTacticColumn{{
+							Name: "Exfiltration", Total: 1, Covered: 1, CoveredPct: 100,
+							Cells: []coverage.MatrixCell{{TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Tactic: "Exfiltration", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Status: coverage.StatusCovered}},
+						}},
+						Result: &coverage.MatrixResult{Name: "MITRE", Cells: []coverage.MatrixCell{{TechniqueID: "T1567", TechniqueName: "Exfil Over Web", Tactic: "Exfiltration", RuleCount: 1, RuleIDs: []string{"DET-DLP-0001"}, Status: coverage.StatusCovered}}},
+					}},
 				},
 			},
-			want: "T1567",
+			want: "matrix-board",
 		},
 		{
 			page: "redteam",

@@ -226,16 +226,31 @@ type AssistView struct {
 	Result    *assist.AssistResponse
 }
 
+// MatrixTacticColumn groups technique cells under one Tactic column for heatmap matrix display.
+type MatrixTacticColumn struct {
+	Name       string
+	Total      int
+	Covered    int
+	CoveredPct int
+	Cells      []coverage.MatrixCell
+}
+
 // MatrixSummary enriches coverage.MatrixResult with calculated stats.
 type MatrixSummary struct {
 	Key        string
 	Title      string
 	Result     *coverage.MatrixResult
+	Columns    []MatrixTacticColumn
 	Total      int
 	Covered    int
 	Overlap    int
 	Candidate  int
 	CoveredPct int
+}
+
+// RuleMakerView holds optional prefilled detection intent for /rulemaker.
+type RuleMakerView struct {
+	PrefillIntent string
 }
 
 // CoverageView holds detection coverage matrices.

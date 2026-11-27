@@ -1,0 +1,189 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">탐지 커버리지 매트릭스 (Detection Coverage)</h1>
+    <p class="page-subtitle">MITRE ATT&amp;CK · 내부자 정보유출(Insider) · 로그 모니터링 전술별 히트맵 매트릭스 및 공백(Gap) 분석</p>
+  </div>
+  <div class="page-actions">
+    <a href="/rulemaker" class="btn btn-primary">+ Gap 규칙 생성</a>
+  </div>
+</div>
+
+<section class="kpi-grid">
+  <div class="card kpi-card">
+    <div class="kpi-label"><span>전체 평가 항목</span><span class="pill pill-info">Scope</span></div>
+    <div class="kpi-value">{{$d.TotalTechs}}</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label"><span>커버 완료 (Covered)</span><span class="pill pill-success">Active</span></div>
+    <div class="kpi-value">{{$d.CoveredTechs}}</div>
+    <div class="kpi-meta">전체 커버리지 <strong>{{$d.OverallPct}}%</strong></div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label"><span>중복 탐지 (Overlap)</span><span class="pill pill-warning">2+ Rules</span></div>
+    <div class="kpi-value">{{$d.OverlapTechs}}</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label"><span>미탐지 공백 (Candidate Gaps)</span><span class="pill pill-critical">Gap</span></div>
+    <div class="kpi-value">{{$d.GapTechs}}</div>
+  </div>
+</section>
+
+{{$covPct := percent $d.CoveredTechs $d.TotalTechs}}
+{{$ovlPct := percent $d.OverlapTechs $d.TotalTechs}}
+{{$gapPct := percent $d.GapTechs $d.TotalTechs}}
+<div class="card coverage-overview-card">
+  <div class="card-body">
+    <div class="coverage-legend-bar">
+      <div style="font-weight:700;font-size:13px;">전체 탐지 커버리지 분포 ({{$d.OverallPct}}%)</div>
+      <div class="coverage-legend-items">
+        <span><span class="coverage-swatch" style="background:var(--success);"></span>Covered ({{$d.CoveredTechs}})</span>
+        <span><span class="coverage-swatch" style="background:var(--warning);"></span>Overlap ({{$d.OverlapTechs}})</span>
+        <span><span class="coverage-swatch" style="background:var(--critical);"></span>Gap 미탐지 ({{$d.GapTechs}})</span>
+      </div>
+    </div>
+    <div class="coverage-progress-track" aria-label="Coverage Distribution">
+      <div class="coverage-seg-covered" style="width:{{$covPct}}%;"></div>
+      <div class="coverage-seg-overlap" style="width:{{$ovlPct}}%;"></div>
+      <div class="coverage-seg-gap" style="width:{{$gapPct}}%;"></div>
+    </div>
+  </div>
+</div>
+
+<div class="card" data-tabs>
+  <div class="tabs-bar">
+    {{range $i, $m := $d.Matrices}}
+    <button type="button" class="tab-btn{{if eq $i 0}} active{{end}}" data-tab-target="matrix-{{$m.Key}}">
+      {{$m.Title}} ({{$m.CoveredPct}}%)
+    </button>
+    {{end}}
+  </div>
+
+  {{range $i, $m := $d.Matrices}}
+  <div class="tab-panel{{if eq $i 0}} active{{end}}" data-tab-panel="matrix-{{$m.Key}}" data-view-group>
+    <div class="toolbar" data-filter-table="table-matrix-{{$m.Key}}">
+      <div class="toolbar-filters">
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="text" data-filter-search placeholder="기법 ID, 기법명, 전술, 규칙 ID 검색...">
+        </div>
+        <select class="select-input" data-filter-attr="status" aria-label="Filter Matrix Status">
+          <option value="all">상태: 전체</option>
+          <option value="covered">Covered</option>
+          <option value="overlap">Overlap</option>
+          <option value="candidate">Gap (Candidate)</option>
+        </select>
+        <button type="button" class="filter-pill-btn active" data-quick-filter-target="table-matrix-{{$m.Key}}" data-quick-attr="status" data-quick-val="all">전체</button>
+        <button type="button" class="filter-pill-btn" data-quick-filter-target="table-matrix-{{$m.Key}}" data-quick-attr="status" data-quick-val="covered">Covered</button>
+        <button type="button" class="filter-pill-btn" data-quick-filter-target="table-matrix-{{$m.Key}}" data-quick-attr="status" data-quick-val="candidate">Gap</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <span class="mono text-secondary" style="font-size:12px;">Covered {{add $m.Covered $m.Overlap}}/{{$m.Total}}</span>
+        <span class="mono text-muted" style="font-size:12px;" data-filter-count></span>
+        <div class="view-toggle">
+          <button type="button" class="view-toggle-btn active" data-view-toggle="matrix">매트릭스 보기</button>
+          <button type="button" class="view-toggle-btn" data-view-toggle="table">테이블 보기</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Matrix Heatmap View (Default) -->
+    <div class="view-panel active" data-view-panel="matrix">
+      {{if eq $m.Key "logmon"}}
+      <div class="logmon-grid">
+        {{range $m.Result.Cells}}
+        <div class="matrix-tile tile-{{.Status}}" data-row data-status="{{.Status}}">
+          <div class="matrix-tile-top">
+            <span class="matrix-tile-id mono">index={{.TechniqueID}}</span>
+            {{if .DataActive}}
+            <span class="pill pill-info" style="font-size:10.5px;">24h: {{.EventCount}}건</span>
+            {{else}}
+            <span class="pill pill-neutral" style="font-size:10.5px;">24h: 0건</span>
+            {{end}}
+          </div>
+          <div class="matrix-tile-name">{{.TechniqueName}}</div>
+          <div class="matrix-tile-rules">
+            {{if .RuleIDs}}
+              {{range .RuleIDs}}<a href="/rules/{{.}}" class="tag mono" style="color:var(--accent);font-size:11px;">{{.}}</a>{{end}}
+            {{else}}
+              <a href="/rulemaker?intent=Splunk index={{.TechniqueID}} 로그 소스 기반 보안 탐지 규칙을 생성해 줘." class="matrix-gap-cta">+ 규칙 생성</a>
+            {{end}}
+          </div>
+        </div>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="matrix-board">
+        {{range $m.Columns}}
+        <section class="matrix-col">
+          <header class="matrix-col-header">
+            <div class="matrix-col-title-row">
+              <div class="matrix-col-title">{{.Name}}</div>
+              <div class="matrix-col-stat mono">{{.Covered}}/{{.Total}} ({{.CoveredPct}}%)</div>
+            </div>
+            <div class="matrix-col-bar"><span style="width:{{.CoveredPct}}%;"></span></div>
+          </header>
+          <div class="matrix-col-body">
+            {{range .Cells}}
+            <div class="matrix-tile tile-{{.Status}}" data-row data-status="{{.Status}}">
+              <div class="matrix-tile-top">
+                <span class="matrix-tile-id mono">{{.TechniqueID}}</span>
+                <span class="pill {{statusClass (printf "%s" .Status)}}" style="font-size:10.5px;">
+                  {{if gt .RuleCount 0}}{{.RuleCount}} rule{{if gt .RuleCount 1}}s{{end}}{{else}}Gap{{end}}
+                </span>
+              </div>
+              <div class="matrix-tile-name">{{.TechniqueName}}</div>
+              <div class="matrix-tile-rules">
+                {{if .RuleIDs}}
+                  {{range .RuleIDs}}<a href="/rules/{{.}}" class="tag mono" style="color:var(--accent);font-size:11px;">{{.}}</a>{{end}}
+                {{else}}
+                  <a href="/rulemaker?intent={{.TechniqueID}} ({{.TechniqueName}}, 전술: {{.Tactic}}) 위협 행위를 탐지하는 규칙을 생성해 줘." class="matrix-gap-cta">+ Gap 규칙 생성</a>
+                {{end}}
+              </div>
+            </div>
+            {{end}}
+          </div>
+        </section>
+        {{end}}
+      </div>
+      {{end}}
+    </div>
+
+    <!-- Flat Table View -->
+    <div class="view-panel" data-view-panel="table">
+      <div class="table-wrap">
+        <table id="table-matrix-{{$m.Key}}" class="data-table">
+          <thead>
+            <tr>
+              <th>기법 / 인덱스 ID</th>
+              <th>기법명</th>
+              <th>전술 / 분류</th>
+              <th>매핑된 규칙</th>
+              <th>상태</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range $m.Result.Cells}}
+            <tr data-row data-status="{{.Status}}">
+              <td class="mono" style="font-weight:700;">{{.TechniqueID}}</td>
+              <td style="font-weight:500;">{{.TechniqueName}}{{if .DataActive}} <span class="pill pill-info" style="margin-left:6px;font-size:11px;">24h: {{.EventCount}}건</span>{{end}}</td>
+              <td><span class="tag">{{.Tactic}}</span></td>
+              <td>
+                {{if .RuleIDs}}
+                  {{range .RuleIDs}}<a href="/rules/{{.}}" class="tag" style="color:var(--accent);">{{.}}</a> {{end}}
+                {{else}}
+                  <a href="/rulemaker?intent={{.TechniqueID}} ({{.TechniqueName}}) 위협 행위를 탐지하는 규칙을 생성해 줘." class="matrix-gap-cta">+ 규칙 생성</a>
+                {{end}}
+              </td>
+              <td><span class="pill {{statusClass (printf "%s" .Status)}}"><span class="pill-dot"></span>{{statusLabel (printf "%s" .Status)}}</span></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {{end}}
+</div>
+{{end}}

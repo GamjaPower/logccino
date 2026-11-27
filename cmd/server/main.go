@@ -1243,6 +1243,9 @@ func (s *Server) handleRuleMakerView(w http.ResponseWriter, r *http.Request) {
 		{Label: "Detection Engineering"},
 		{Label: "AI Rule Maker"},
 	})
+	pd.Data = web.RuleMakerView{
+		PrefillIntent: strings.TrimSpace(r.URL.Query().Get("intent")),
+	}
 	s.renderer.Render(w, "rulemaker", pd)
 }
 
@@ -1484,6 +1487,7 @@ func (s *Server) handleCoverageView(w http.ResponseWriter, r *http.Request) {
 		if ms.Total > 0 {
 			ms.CoveredPct = int(float64(ms.Covered+ms.Overlap)/float64(ms.Total)*100 + 0.5)
 		}
+		ms.Columns = buildMatrixColumns(o.key, m.Cells)
 		view.TotalTechs += ms.Total
 		view.CoveredTechs += ms.Covered
 		view.OverlapTechs += ms.Overlap
@@ -1500,6 +1504,78 @@ func (s *Server) handleCoverageView(w http.ResponseWriter, r *http.Request) {
 	})
 	pd.Data = view
 	s.renderer.Render(w, "coverage", pd)
+}
+
+var mitreTacticOrder = []string{
+	"Reconnaissance",
+	"Resource Development",
+	"Initial Access",
+	"Execution",
+	"Persistence",
+	"Privilege Escalation",
+	"Defense Evasion",
+	"Credential Access",
+	"Discovery",
+	"Lateral Movement",
+	"Collection",
+	"Command and Control",
+	"Exfiltration",
+	"Impact",
+}
+
+func buildMatrixColumns(matrixKey string, cells []coverage.MatrixCell) []web.MatrixTacticColumn {
+	byTactic := make(map[string][]coverage.MatrixCell)
+	var firstSeen []string
+	for _, c := range cells {
+		tactic := strings.TrimSpace(c.Tactic)
+		if tactic == "" {
+			tactic = "General"
+		}
+		if _, exists := byTactic[tactic]; !exists {
+			firstSeen = append(firstSeen, tactic)
+		}
+		byTactic[tactic] = append(byTactic[tactic], c)
+	}
+
+	var orderedNames []string
+	added := make(map[string]bool)
+	if matrixKey == "attack" {
+		for _, t := range mitreTacticOrder {
+			if _, ok := byTactic[t]; ok {
+				orderedNames = append(orderedNames, t)
+				added[t] = true
+			}
+		}
+	}
+	for _, t := range firstSeen {
+		if !added[t] {
+			orderedNames = append(orderedNames, t)
+			added[t] = true
+		}
+	}
+
+	cols := make([]web.MatrixTacticColumn, 0, len(orderedNames))
+	for _, name := range orderedNames {
+		tCells := byTactic[name]
+		cov := 0
+		for _, c := range tCells {
+			if c.Status == coverage.StatusCovered || c.Status == coverage.StatusOverlap {
+				cov++
+			}
+		}
+		pct := 0
+		if len(tCells) > 0 {
+			pct = int(float64(cov)/float64(len(tCells))*100 + 0.5)
+		}
+		cols = append(cols, web.MatrixTacticColumn{
+			Name:       name,
+			Total:      len(tCells),
+			Covered:    cov,
+			CoveredPct: pct,
+			Cells:      tCells,
+		})
+	}
+	return cols
 }
 
 func (s *Server) handleRedTeamView(w http.ResponseWriter, r *http.Request) {

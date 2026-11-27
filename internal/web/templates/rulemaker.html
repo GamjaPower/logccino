@@ -28,7 +28,7 @@
       <form method="POST" action="/rulemaker/generate" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='AI 규칙 생성 및 검증 중...';">
         <div class="form-group">
           <label class="form-label" for="intent-input">탐지 시나리오 상세 설명</label>
-          <textarea id="intent-input" name="intent" class="form-control" rows="6" required placeholder="탐지하려는 위협 행위, 대상 데이터소스(dlp, proxy, waf, edr 등), 임계치 및 오탐 배제 조건을 구체적으로 기술하세요."></textarea>
+          <textarea id="intent-input" name="intent" class="form-control" rows="6" required placeholder="탐지하려는 위협 행위, 대상 데이터소스(dlp, proxy, waf, edr 등), 임계치 및 오탐 배제 조건을 구체적으로 기술하세요.">{{if .Data}}{{.Data.PrefillIntent}}{{end}}</textarea>
         </div>
         <button type="submit" class="btn btn-primary">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>

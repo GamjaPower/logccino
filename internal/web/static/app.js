@@ -111,32 +111,49 @@
       const tableId = container.getAttribute("data-filter-table");
       const table = document.getElementById(tableId);
       if (!table) return;
+      const scopeRoot = container.closest("[data-tab-panel]") || document;
       const rows = Array.from(table.querySelectorAll("tbody tr[data-row]"));
+      const tiles = Array.from(scopeRoot.querySelectorAll(".matrix-tile[data-row]"));
+      const cols = Array.from(scopeRoot.querySelectorAll(".matrix-col"));
       const searchInput = container.querySelector("[data-filter-search]");
       const selects = Array.from(container.querySelectorAll("select[data-filter-attr]"));
       const counter = container.querySelector("[data-filter-count]");
+
+      function matchesItem(el, q) {
+        let match = true;
+        if (q) {
+          const txt = (el.textContent || "").toLowerCase();
+          if (txt.indexOf(q) === -1) match = false;
+        }
+        if (match) {
+          selects.forEach(function (sel) {
+            const attr = sel.getAttribute("data-filter-attr");
+            const want = sel.value.trim().toLowerCase();
+            if (want && want !== "all") {
+              const actual = (el.getAttribute("data-" + attr) || "").toLowerCase();
+              if (actual !== want) match = false;
+            }
+          });
+        }
+        return match;
+      }
 
       function applyFilters() {
         const q = searchInput ? searchInput.value.trim().toLowerCase() : "";
         let visible = 0;
         rows.forEach(function (row) {
-          let match = true;
-          if (q) {
-            const txt = (row.textContent || "").toLowerCase();
-            if (txt.indexOf(q) === -1) match = false;
-          }
-          if (match) {
-            selects.forEach(function (sel) {
-              const attr = sel.getAttribute("data-filter-attr");
-              const want = sel.value.trim().toLowerCase();
-              if (want && want !== "all") {
-                const actual = (row.getAttribute("data-" + attr) || "").toLowerCase();
-                if (actual !== want) match = false;
-              }
-            });
-          }
+          const match = matchesItem(row, q);
           row.style.display = match ? "" : "none";
           if (match) visible++;
+        });
+        tiles.forEach(function (tile) {
+          const match = matchesItem(tile, q);
+          tile.style.display = match ? "" : "none";
+        });
+        cols.forEach(function (col) {
+          const colTiles = Array.from(col.querySelectorAll(".matrix-tile[data-row]"));
+          const anyVisible = colTiles.some(function (t) { return t.style.display !== "none"; });
+          col.style.display = anyVisible ? "" : "none";
         });
         if (counter) {
           counter.textContent = visible + " / " + rows.length;
@@ -309,12 +326,34 @@
       });
   }
 
+  function initViewToggles() {
+    document.querySelectorAll("[data-view-group]").forEach(function (group) {
+      const buttons = group.querySelectorAll("[data-view-toggle]");
+      const panels = group.querySelectorAll("[data-view-panel]");
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const target = btn.getAttribute("data-view-toggle");
+          buttons.forEach(function (b) { b.classList.remove("active"); });
+          panels.forEach(function (p) {
+            if (p.getAttribute("data-view-panel") === target) {
+              p.classList.add("active");
+            } else {
+              p.classList.remove("active");
+            }
+          });
+          btn.classList.add("active");
+        });
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initTheme();
     initMobileSidebar();
     initTabs();
     initCopyButtons();
     initTableFilters();
+    initViewToggles();
     initQuickSampleButtons();
     setInterval(pollHealth, 30000);
   });
