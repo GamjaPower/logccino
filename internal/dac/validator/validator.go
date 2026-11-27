@@ -56,8 +56,9 @@ func (v *Validator) Validate(ctx context.Context, rule *schema.Rule, dryRun bool
 		Valid:  true,
 	}
 
-	// 1. JSON Schema 검증
-	ruleJSONBytes, err := json.Marshal(rule)
+	// 1. JSON Schema 검증 (선택적 nil 슬라이스를 빈 배열로 정규화)
+	normalized := normalizeRuleForSchema(rule)
+	ruleJSONBytes, err := json.Marshal(&normalized)
 	if err != nil {
 		res.Valid = false
 		res.Errors = append(res.Errors, fmt.Sprintf("failed to serialize rule to JSON: %v", err))
@@ -165,4 +166,27 @@ func ExtractReferencedFields(spl string) []string {
 		}
 	}
 	return fields
+}
+
+func normalizeRuleForSchema(rule *schema.Rule) schema.Rule {
+	normalized := *rule
+	if normalized.Mitre.Attack == nil {
+		normalized.Mitre.Attack = []string{}
+	}
+	if normalized.Mitre.Atlas == nil {
+		normalized.Mitre.Atlas = []string{}
+	}
+	if normalized.Matrices == nil {
+		normalized.Matrices = []string{}
+	}
+	if normalized.FalsePositives == nil {
+		normalized.FalsePositives = []string{}
+	}
+	if normalized.TriageHints == nil {
+		normalized.TriageHints = []string{}
+	}
+	if normalized.Suppression.Fields == nil {
+		normalized.Suppression.Fields = []string{}
+	}
+	return normalized
 }

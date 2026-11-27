@@ -133,7 +133,7 @@ func Load(envPath string) (*Config, error) {
 		NoProxy:    getEnv("NO_PROXY", "splunk,localhost,127.0.0.1"),
 
 		TriageMaxToolCalls:     10,
-		RulemakerMaxIterations: 3,
+		RulemakerMaxIterations: getEnvInt("RULEMAKER_MAX_ITERATIONS", 5),
 
 		TestDataScheduleEnabled: getEnv("TESTDATA_SCHEDULE_ENABLED", "true") == "true",
 		TestDataScheduleHour:    getEnvInt("TESTDATA_SCHEDULE_HOUR", 6),

@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +19,8 @@ import (
 	"logccino/internal/dac/schema"
 	"logccino/internal/dac/validator"
 	"logccino/internal/llm"
+	"logccino/internal/llm/redact"
+	"logccino/internal/prompts"
 	"logccino/internal/store"
 )
 
@@ -48,7 +52,7 @@ type Engine struct {
 
 func NewEngine(cli llm.Client, v *validator.Validator, st *store.Store, rulesDir string, maxIter int) *Engine {
 	if maxIter <= 0 {
-		maxIter = 3
+		maxIter = 5
 	}
 	return &Engine{
 		llmCli:    cli,
@@ -59,23 +63,62 @@ func NewEngine(cli llm.Client, v *validator.Validator, st *store.Store, rulesDir
 	}
 }
 
+var codeFenceRe = regexp.MustCompile("(?is)```(?:yaml|yml|json)?[ \\t]*\\r?\\n?(.*?)```")
+
 func extractYAML(content string) string {
-	re := regexp.MustCompile("(?s)```(?:yaml)?(.*?)```")
-	matches := re.FindStringSubmatch(content)
+	matches := codeFenceRe.FindStringSubmatch(content)
 	if len(matches) > 1 {
 		return strings.TrimSpace(matches[1])
 	}
 	return strings.TrimSpace(content)
 }
 
+const defaultRuleMakerFallback = `You are an expert Detection Engineer who writes Splunk Detection as Code rules in YAML.
+
+Required fields:
+- id: MUST match ^DET-[A-Z]+-[0-9]{4}$ (e.g. DET-WEB-0010, DET-DLP-0010)
+- name: string (min 5 chars)
+- version: integer >= 1
+- status: one of experimental, production, temporary, deprecated
+- owner: string (e.g. detection-eng)
+- intent: string (min 10 chars)
+- severity: one of critical, high, medium, low, info
+- mitre: {attack: ["T1595.002"], atlas: []}
+- matrices: ["attack", "logmon"]
+- data_sources: [{index: "<index>", required_fields: ["<field1>"]}]
+- search: valid Splunk SPL string starting with index=<index>
+- schedule: {cron: "*/5 * * * *", earliest: "-15m", latest: "now"}
+- suppression: {fields: ["<entity_field>"], period: "1h"}
+- entity_fields: ["<entity_field>"]
+- false_positives: ["..."]
+- exceptions_ref: null
+- triage_hints: ["..."]
+- tests: {positive: "", negative: ""} (both MUST be strings, never arrays)
+- expires_at: null`
+
+const defaultReviewFallback = `You are a Principal Security Architect reviewing a proposed Detection as Code YAML rule.
+Evaluate false positive risk, evasion risk, and field coverage.
+Return a JSON array of review comments with category, severity, target, comment.`
+
 func (e *Engine) GenerateRule(ctx context.Context, intent, author string) (*ChangeRequest, error) {
-	// 1. 소스 프로파일 로드
+	if e.validator == nil {
+		return nil, fmt.Errorf("rule validator is not initialized")
+	}
+
+	// 1. 소스 프로파일 로드 (인덱스명 정렬 후 설명 및 허용 필드 전달)
 	profilesDir := filepath.Join(e.rulesDir, "source_profiles")
 	profs, _ := profile.LoadAllProfiles(profilesDir)
 
+	var indexes []string
+	for idx := range profs {
+		indexes = append(indexes, idx)
+	}
+	sort.Strings(indexes)
+
 	var profSummary strings.Builder
-	for idx, p := range profs {
-		profSummary.WriteString(fmt.Sprintf("Index: %s\nFields: ", idx))
+	for _, idx := range indexes {
+		p := profs[idx]
+		profSummary.WriteString(fmt.Sprintf("Index: %s (%s)\nFields: ", idx, p.Description))
 		var fNames []string
 		for _, f := range p.Fields {
 			fNames = append(fNames, f.Name)
@@ -83,13 +126,12 @@ func (e *Engine) GenerateRule(ctx context.Context, intent, author string) (*Chan
 		profSummary.WriteString(strings.Join(fNames, ", ") + "\n\n")
 	}
 
-	systemPrompt := `You are an expert Detection Engineer who writes Splunk Detection as Code rules in YAML.
-Available Source Profiles and Allowed Fields:
-` + profSummary.String() + `
-CRITICAL: ONLY use fields listed in the Source Profile for that index. Do NOT use non-existent fields.
-Output ONLY the YAML within a ` + "```yaml" + ` block.`
+	basePrompt, promptVer := prompts.Load("rulemaker_v1.md", defaultRuleMakerFallback)
+	systemPrompt := basePrompt + "\n\nAvailable Source Profiles and Allowed Fields:\n" + profSummary.String() +
+		"CRITICAL: ONLY use indexes and fields listed in the Source Profiles above. Do NOT use non-existent fields.\n" +
+		"Output ONLY the YAML rule within a ```yaml block."
 
-	userMsg := fmt.Sprintf("Detection Intent: %s\nPlease write a high-fidelity Detection as Code YAML rule.", intent)
+	userMsg := fmt.Sprintf("Detection Intent: %s\nPlease write a high-fidelity Detection as Code YAML rule conforming strictly to the required schema.", intent)
 
 	messages := []llm.Message{
 		{Role: "system", Content: systemPrompt},
@@ -98,10 +140,23 @@ Output ONLY the YAML within a ` + "```yaml" + ` block.`
 
 	var finalYAML string
 	var finalRule *schema.Rule
+	var lastErrors []string
 
 	// 2. 검증 피드백 루프 (Iterative Validation Repair Loop)
 	for iter := 1; iter <= e.maxIter; iter++ {
-		resp, _, err := e.llmCli.Chat(ctx, messages, nil, nil)
+		start := time.Now()
+		resp, usage, err := e.llmCli.Chat(ctx, messages, nil, nil)
+		latencyMs := int(time.Since(start).Milliseconds())
+		if e.store != nil {
+			status := "ok"
+			if err != nil {
+				status = "error"
+			}
+			_ = e.store.RecordLLMCall(
+				0, "rulemaker", e.llmCli.GetModel(), "chat_completions", promptVer,
+				redact.InputHash(userMsg), "", usage.PromptTokens, usage.CompletionTokens, latencyMs, 0, status,
+			)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("LLM chat failed at iteration %d: %w", iter, err)
 		}
@@ -109,34 +164,56 @@ Output ONLY the YAML within a ` + "```yaml" + ` block.`
 		rawYAML := extractYAML(resp.Content)
 		var r schema.Rule
 		if err := yaml.Unmarshal([]byte(rawYAML), &r); err != nil {
+			errStr := fmt.Sprintf("YAML parsing error: %v", err)
+			lastErrors = []string{errStr}
+			log.Printf("[RuleMaker] iter %d/%d YAML parse error: %v", iter, e.maxIter, err)
 			messages = append(messages, llm.Message{Role: "assistant", Content: resp.Content})
 			messages = append(messages, llm.Message{
 				Role:    "user",
-				Content: fmt.Sprintf("YAML parsing error: %v. Please return ONLY a valid YAML block.", err),
+				Content: fmt.Sprintf("%s. Please return ONLY a valid YAML block conforming to the schema.", errStr),
 			})
 			continue
 		}
 
 		vRes, err := e.validator.Validate(ctx, &r, false)
-		if err == nil && vRes.Valid {
+		if err != nil {
+			errStr := fmt.Sprintf("validator error: %v", err)
+			lastErrors = []string{errStr}
+			log.Printf("[RuleMaker] iter %d/%d validator execution error: %v", iter, e.maxIter, err)
+			messages = append(messages, llm.Message{Role: "assistant", Content: resp.Content})
+			messages = append(messages, llm.Message{
+				Role:    "user",
+				Content: fmt.Sprintf("Validation execution failed (%s). Please review the rule fields and regenerate valid YAML.", errStr),
+			})
+			continue
+		}
+		if vRes == nil {
+			lastErrors = []string{"validator returned nil result"}
+			log.Printf("[RuleMaker] iter %d/%d validator returned nil result", iter, e.maxIter)
+			continue
+		}
+		if vRes.Valid {
 			finalYAML = rawYAML
 			finalRule = &r
 			break
 		}
+
+		lastErrors = append([]string(nil), vRes.Errors...)
+		log.Printf("[RuleMaker] iter %d/%d validation failed: %s", iter, e.maxIter, strings.Join(vRes.Errors, "; "))
 
 		var errorMsg strings.Builder
 		errorMsg.WriteString("The rule failed validation with the following errors:\n")
 		for _, eStr := range vRes.Errors {
 			errorMsg.WriteString("- " + eStr + "\n")
 		}
-		errorMsg.WriteString("Please fix these errors and regenerate the YAML.")
+		errorMsg.WriteString("Please fix all listed errors and output ONLY the corrected YAML within a ```yaml block.")
 
 		messages = append(messages, llm.Message{Role: "assistant", Content: resp.Content})
 		messages = append(messages, llm.Message{Role: "user", Content: errorMsg.String()})
 	}
 
 	if finalRule == nil {
-		return nil, fmt.Errorf("failed to generate a valid rule within %d iterations", e.maxIter)
+		return nil, fmt.Errorf("failed to generate a valid rule within %d iterations (last errors: %s)", e.maxIter, strings.Join(lastErrors, "; "))
 	}
 
 	// 3. AI 리뷰 에이전트 실행
@@ -167,14 +244,26 @@ Output ONLY the YAML within a ` + "```yaml" + ` block.`
 }
 
 func (e *Engine) reviewRule(ctx context.Context, ruleYAML string) []ReviewComment {
-	reviewPrompt := `You are a Principal Security Architect reviewing a proposed Detection as Code YAML rule.
-Evaluate false positive risk, evasion risk, and field coverage.
-Return a JSON array of review comments with category, severity, target, comment.`
+	reviewPrompt, promptVer := prompts.Load("review_v1.md", defaultReviewFallback)
+	userContent := "Rule YAML to review:\n" + ruleYAML
 
-	resp, _, err := e.llmCli.Chat(ctx, []llm.Message{
+	start := time.Now()
+	resp, usage, err := e.llmCli.Chat(ctx, []llm.Message{
 		{Role: "system", Content: reviewPrompt},
-		{Role: "user", Content: "Rule YAML to review:\n" + ruleYAML},
+		{Role: "user", Content: userContent},
 	}, nil, nil)
+	latencyMs := int(time.Since(start).Milliseconds())
+
+	if e.store != nil {
+		status := "ok"
+		if err != nil {
+			status = "error"
+		}
+		_ = e.store.RecordLLMCall(
+			0, "reviewer", e.llmCli.GetModel(), "chat_completions", promptVer,
+			redact.InputHash(userContent), "", usage.PromptTokens, usage.CompletionTokens, latencyMs, 0, status,
+		)
+	}
 
 	if err != nil {
 		return []ReviewComment{

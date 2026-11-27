@@ -106,3 +106,80 @@ expires_at: null
 		t.Errorf("Expected review comments, got 0")
 	}
 }
+
+func TestExtractYAMLHandlesYmlAndJSONFences(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"yml fence", "```yml\nid: DET-WEB-0010\n```", "id: DET-WEB-0010"},
+		{"YAML uppercase", "```YAML\nid: DET-WEB-0011\n```", "id: DET-WEB-0011"},
+		{"json fence", "```json\n[{\"category\":\"ok\"}]\n```", `[{"category":"ok"}]`},
+		{"plain", "id: DET-WEB-0012", "id: DET-WEB-0012"},
+	}
+	for _, tc := range cases {
+		if got := extractYAML(tc.in); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRuleMakerOmittedMitreAtlasAndErrorReporting(t *testing.T) {
+	schemaPath := filepath.Join("..", "..", "rules", "contracts", "rule.schema.json")
+	profilesDir := filepath.Join("..", "..", "rules", "source_profiles")
+	v, err := validator.New(schemaPath, profilesDir, nil)
+	if err != nil {
+		t.Fatalf("Failed to initialize validator: %v", err)
+	}
+
+	omittedAtlasYAML := `
+id: DET-WEB-0100
+name: Omitted Atlas Field Rule
+version: 1
+status: production
+owner: sec-team
+intent: Detect sensitive probes without specifying mitre.atlas
+severity: medium
+mitre:
+  attack: [T1595.002]
+data_sources:
+  - index: waf
+    required_fields: [src_ip, uri_path]
+search: index=waf uri_path="/.env" | stats count by src_ip
+schedule:
+  cron: "*/5 * * * *"
+  earliest: -15m
+  latest: now
+entity_fields: [src_ip]
+`
+	mockCli := llm.NewMockClient()
+	mockCli.Responses = []llm.Response{
+		{Content: "```yml\n" + omittedAtlasYAML + "\n```"},
+		{Content: `[{"category": "field_coverage", "severity": "info", "target": "search", "comment": "Valid."}]`},
+	}
+
+	engine := NewEngine(mockCli, v, nil, filepath.Join("..", "..", "rules"), 3)
+	cr, err := engine.GenerateRule(context.Background(), "Sensitive probe detection", "test-user")
+	if err != nil {
+		t.Fatalf("Expected rule with omitted mitre.atlas to succeed, got: %v", err)
+	}
+	if cr.RuleID != "DET-WEB-0100" {
+		t.Errorf("Expected DET-WEB-0100, got %s", cr.RuleID)
+	}
+
+	// Verify surfaced diagnostics on repeated failures
+	failCli := llm.NewMockClient()
+	failCli.Responses = []llm.Response{
+		{Content: "```yaml\nid: BAD-ID\n```"},
+		{Content: "```yaml\nid: BAD-ID\n```"},
+	}
+	failEngine := NewEngine(failCli, v, nil, filepath.Join("..", "..", "rules"), 2)
+	_, err = failEngine.GenerateRule(context.Background(), "Fail intentionally", "test-user")
+	if err == nil {
+		t.Fatalf("Expected error on repeated invalid rules")
+	}
+	if !strings.Contains(err.Error(), "last errors:") {
+		t.Errorf("Expected error message to contain last errors details, got: %v", err)
+	}
+}

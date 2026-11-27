@@ -170,7 +170,18 @@ func main() {
 
 	schemaPath := filepath.Join(activeRulesPath, "contracts", "rule.schema.json")
 	profilesDir := filepath.Join(activeRulesPath, "source_profiles")
-	val, _ := validator.New(schemaPath, profilesDir, spClient)
+	val, err := validator.New(schemaPath, profilesDir, spClient)
+	if err != nil {
+		log.Printf("[WARN] Validator init failed for %s (%v); falling back to %s", activeRulesPath, err, cfg.RulesRepoPath)
+		val, err = validator.New(
+			filepath.Join(cfg.RulesRepoPath, "contracts", "rule.schema.json"),
+			filepath.Join(cfg.RulesRepoPath, "source_profiles"),
+			spClient,
+		)
+		if err != nil {
+			log.Printf("[WARN] Fallback validator init also failed: %v", err)
+		}
+	}
 
 	rmCli := llmCli
 	if cfg.LLMRulemakerModel != "" {

@@ -46,8 +46,8 @@
     "mitre": {
       "type": "object",
       "properties": {
-        "attack": { "type": "array", "items": { "type": "string" } },
-        "atlas": { "type": "array", "items": { "type": "string" } }
+        "attack": { "type": ["array", "null"], "items": { "type": "string" } },
+        "atlas": { "type": ["array", "null"], "items": { "type": "string" } }
       }
     },
     "matrices": {
