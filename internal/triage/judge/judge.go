@@ -13,6 +13,7 @@ import (
 	"logccino/internal/prompts"
 	"logccino/internal/splunk"
 	"logccino/internal/store"
+	"logccino/internal/triage/advisor"
 	"logccino/internal/triage/collector"
 	"logccino/internal/triage/evidence"
 	"logccino/internal/triage/rebuttal"
@@ -28,6 +29,7 @@ type TriageEngine struct {
 	store        *store.Store
 	rebuttal     *rebuttal.Agent
 	rootCause    *rootcause.Agent
+	advisor      *advisor.Advisor
 	orchestrator *agent.Orchestrator
 	redactFields []string
 }
@@ -40,6 +42,7 @@ func New(cli llm.Client, splCli *splunk.Client, col *collector.Collector, st *st
 		store:        st,
 		rebuttal:     rebuttal.New(cli, ""),
 		rootCause:    rootcause.New(cli, splCli, st),
+		advisor:      advisor.New(cli, st),
 		redactFields: []string{"user", "src_user", "email", "dest_host", "src_host", "host"},
 	}
 }
@@ -54,12 +57,20 @@ func (te *TriageEngine) SetRootCauseAgent(rc *rootcause.Agent) {
 	te.rootCause = rc
 }
 
+// SetActionAdvisor configures the specialized Response Action Advisor agent.
+func (te *TriageEngine) SetActionAdvisor(adv *advisor.Advisor) {
+	te.advisor = adv
+}
+
 // SetRedactFields configures which sensitive fields are tokenized before external LLM calls.
 func (te *TriageEngine) SetRedactFields(fields []string) {
 	if len(fields) > 0 {
 		te.redactFields = fields
 		if te.rootCause != nil {
 			te.rootCause.SetRedactFields(fields)
+		}
+		if te.advisor != nil {
+			te.advisor.SetRedactFields(fields)
 		}
 	}
 }
@@ -240,6 +251,20 @@ Analyze the pre-collected evidence above and provide your triage verdict conform
 		}
 	}
 
+	// 4.8. AI 실행 조치 추천 (Action Advisor: 근거 기반 조치 및 추천 사유)
+	ruleName, _ := alertData["rule_name"].(string)
+	severity, _ := alertData["severity"].(string)
+	var actionPlan *advisor.ActionPlan
+	var actionPlanJSON string
+	if te.advisor != nil {
+		if ap, apErr := te.advisor.Recommend(ctx, ticketID, alertID, ruleID, ruleName, severity, entityType, entityValue, &payload, attackChain, est); apErr == nil && ap != nil {
+			actionPlan = ap
+			if b, mErr := json.Marshal(ap); mErr == nil {
+				actionPlanJSON = string(b)
+			}
+		}
+	}
+
 	// 5. Report 생성
 	finalReport := report.Generate(fmt.Sprintf("TICKET-%d", ticketID), &payload, vRes, est)
 	if len(traces) > 0 {
@@ -253,14 +278,17 @@ Analyze the pre-collected evidence above and provide your triage verdict conform
 	if attackChain != nil {
 		finalReport += "\n\n" + rootcause.FormatMarkdown(attackChain)
 	}
+	if actionPlan != nil {
+		finalReport += "\n\n" + advisor.FormatMarkdown(actionPlan)
+	}
 
 	// 6. DB에 기록 (재트리아지 시 증거 중복 적재 방지)
 	if te.store != nil {
 		_, _ = te.store.DB().Exec(`
 			UPDATE tickets
-			SET verdict = ?, confidence = ?, agent_report = ?, attack_chain_json = ?, status = 'pending_review', updated_at = CURRENT_TIMESTAMP
+			SET verdict = ?, confidence = ?, agent_report = ?, attack_chain_json = ?, action_recommendations_json = ?, status = 'pending_review', updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?
-		`, vRes.FinalVerdict, payload.Confidence, finalReport, attackChainJSON, ticketID)
+		`, vRes.FinalVerdict, payload.Confidence, finalReport, attackChainJSON, actionPlanJSON, ticketID)
 
 		_, _ = te.store.DB().Exec(`DELETE FROM evidence WHERE ticket_id = ?`, ticketID)
 		for _, it := range est.List() {
@@ -274,24 +302,36 @@ Analyze the pre-collected evidence above and provide your triage verdict conform
 	return &payload, finalReport, nil
 }
 
-// RunRCAForTicket executes Root Cause & Attack-Chain analysis on an already-detected ticket
-// without overwriting its existing verdict, confidence, human_notes, approved_by, or status.
-func (te *TriageEngine) RunRCAForTicket(ctx context.Context, ticketID int) (*rootcause.AttackChain, int, error) {
-	if te == nil || te.store == nil || te.store.DB() == nil {
-		return nil, 0, fmt.Errorf("triage store not initialized")
-	}
-	if te.rootCause == nil {
-		return nil, 0, fmt.Errorf("rootcause agent not initialized")
-	}
+const (
+	rcaSectionHeader     = "### 8. 근본 원인 및 공격 경로 추적"
+	advisorSectionHeader = "### 9. AI 권고 실행 조치 및 사유"
+)
 
-	var alertID, ruleID, ruleName, severity, entityType, entityValue, verdict, existingReport string
-	var confidence float64
+type ticketContextRow struct {
+	AlertID         string
+	RuleID          string
+	RuleName        string
+	Severity        string
+	EntityType      string
+	EntityValue     string
+	Verdict         string
+	Confidence      float64
+	AgentReport     string
+	AttackChainJSON string
+}
+
+func (te *TriageEngine) hydrateTicketContext(ctx context.Context, ticketID int) (*ticketContextRow, *evidence.Store, map[string]bool, error) {
+	var row ticketContextRow
 	err := te.store.DB().QueryRow(`
-		SELECT alert_id, rule_id, rule_name, severity, entity_type, entity_value, COALESCE(verdict, ''), confidence, COALESCE(agent_report, '')
+		SELECT alert_id, rule_id, rule_name, severity, entity_type, entity_value,
+		       COALESCE(verdict, ''), confidence, COALESCE(agent_report, ''), COALESCE(attack_chain_json, '')
 		FROM tickets WHERE id = ?
-	`, ticketID).Scan(&alertID, &ruleID, &ruleName, &severity, &entityType, &entityValue, &verdict, &confidence, &existingReport)
+	`, ticketID).Scan(
+		&row.AlertID, &row.RuleID, &row.RuleName, &row.Severity, &row.EntityType, &row.EntityValue,
+		&row.Verdict, &row.Confidence, &row.AgentReport, &row.AttackChainJSON,
+	)
 	if err != nil {
-		return nil, 0, fmt.Errorf("load ticket #%d: %w", ticketID, err)
+		return nil, nil, nil, fmt.Errorf("load ticket #%d: %w", ticketID, err)
 	}
 
 	est := evidence.NewStore(ticketID)
@@ -316,44 +356,24 @@ func (te *TriageEngine) RunRCAForTicket(ctx context.Context, ticketID int) (*roo
 		}
 	}
 
-	// Legacy ticket with zero stored evidence rows: run deterministic baseline collection first
 	if len(est.List()) == 0 && te.collector != nil {
 		alertData := map[string]any{
-			"alert_id":     alertID,
-			"rule_id":      ruleID,
-			"rule_name":    ruleName,
-			"severity":     severity,
-			"entity_type":  entityType,
-			"entity_value": entityValue,
+			"alert_id":     row.AlertID,
+			"rule_id":      row.RuleID,
+			"rule_name":    row.RuleName,
+			"severity":     row.Severity,
+			"entity_type":  row.EntityType,
+			"entity_value": row.EntityValue,
 		}
-		if colErr := te.collector.Collect(ctx, est, ruleID, entityType, entityValue, alertData); colErr != nil {
-			return nil, 0, fmt.Errorf("baseline evidence collection error: %w", colErr)
+		if colErr := te.collector.Collect(ctx, est, row.RuleID, row.EntityType, row.EntityValue, alertData); colErr != nil {
+			return nil, nil, nil, fmt.Errorf("baseline evidence collection error: %w", colErr)
 		}
 	}
 
-	verdictPayload := &verifier.VerdictPayload{
-		Verdict:    verdict,
-		Confidence: confidence,
-	}
-	chain, err := te.rootCause.Investigate(ctx, ticketID, alertID, ruleID, entityType, entityValue, verdictPayload, est)
-	if err != nil {
-		return nil, 0, err
-	}
+	return &row, est, existingIDs, nil
+}
 
-	chainBytes, err := json.Marshal(chain)
-	if err != nil {
-		return nil, 0, fmt.Errorf("marshal attack chain: %w", err)
-	}
-	updatedReport := upsertRCAMarkdownSection(existingReport, rootcause.FormatMarkdown(chain))
-
-	if _, err := te.store.DB().Exec(`
-		UPDATE tickets
-		SET attack_chain_json = ?, agent_report = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ?
-	`, string(chainBytes), updatedReport, ticketID); err != nil {
-		return nil, 0, fmt.Errorf("persist attack chain for ticket #%d: %w", ticketID, err)
-	}
-
+func (te *TriageEngine) persistNewEvidence(ticketID int, est *evidence.Store, existingIDs map[string]bool) int {
 	addedCount := 0
 	for _, it := range est.List() {
 		if existingIDs[it.ID] {
@@ -366,28 +386,162 @@ func (te *TriageEngine) RunRCAForTicket(ctx context.Context, ticketID int) (*roo
 			addedCount++
 		}
 	}
+	return addedCount
+}
 
+// RunRCAForTicket executes Root Cause & Attack-Chain analysis (plus refreshed action recommendations)
+// on an already-detected ticket without overwriting verdict, confidence, human_notes, approved_by, or status.
+func (te *TriageEngine) RunRCAForTicket(ctx context.Context, ticketID int) (*rootcause.AttackChain, int, error) {
+	if te == nil || te.store == nil || te.store.DB() == nil {
+		return nil, 0, fmt.Errorf("triage store not initialized")
+	}
+	if te.rootCause == nil {
+		return nil, 0, fmt.Errorf("rootcause agent not initialized")
+	}
+
+	row, est, existingIDs, err := te.hydrateTicketContext(ctx, ticketID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	verdictPayload := &verifier.VerdictPayload{
+		Verdict:    row.Verdict,
+		Confidence: row.Confidence,
+	}
+	chain, err := te.rootCause.Investigate(ctx, ticketID, row.AlertID, row.RuleID, row.EntityType, row.EntityValue, verdictPayload, est)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	chainBytes, err := json.Marshal(chain)
+	if err != nil {
+		return nil, 0, fmt.Errorf("marshal attack chain: %w", err)
+	}
+	updatedReport := upsertMarkdownSection(row.AgentReport, rcaSectionHeader, advisorSectionHeader, rootcause.FormatMarkdown(chain))
+
+	var actionPlanJSON string
+	if te.advisor != nil {
+		if ap, apErr := te.advisor.Recommend(ctx, ticketID, row.AlertID, row.RuleID, row.RuleName, row.Severity, row.EntityType, row.EntityValue, verdictPayload, chain, est); apErr == nil && ap != nil {
+			if b, mErr := json.Marshal(ap); mErr == nil {
+				actionPlanJSON = string(b)
+			}
+			updatedReport = upsertMarkdownSection(updatedReport, advisorSectionHeader, "", advisor.FormatMarkdown(ap))
+		}
+	}
+
+	if actionPlanJSON != "" {
+		_, err = te.store.DB().Exec(`
+			UPDATE tickets
+			SET attack_chain_json = ?, action_recommendations_json = ?, agent_report = ?, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ?
+		`, string(chainBytes), actionPlanJSON, updatedReport, ticketID)
+	} else {
+		_, err = te.store.DB().Exec(`
+			UPDATE tickets
+			SET attack_chain_json = ?, agent_report = ?, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ?
+		`, string(chainBytes), updatedReport, ticketID)
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("persist attack chain for ticket #%d: %w", ticketID, err)
+	}
+
+	addedCount := te.persistNewEvidence(ticketID, est, existingIDs)
 	return chain, addedCount, nil
 }
 
-func upsertRCAMarkdownSection(existingReport, rcaSection string) string {
-	const sectionHeader = "### 8. 근본 원인 및 공격 경로 추적"
+// RunActionAdvisorForTicket generates or refreshes grounded executable HITL action recommendations
+// for any existing ticket without overwriting verdict, confidence, approved_by, human_notes, or status.
+func (te *TriageEngine) RunActionAdvisorForTicket(ctx context.Context, ticketID int) (*advisor.ActionPlan, error) {
+	if te == nil || te.store == nil || te.store.DB() == nil {
+		return nil, fmt.Errorf("triage store not initialized")
+	}
+	if te.advisor == nil {
+		return nil, fmt.Errorf("action advisor not initialized")
+	}
+
+	row, est, existingIDs, err := te.hydrateTicketContext(ctx, ticketID)
+	if err != nil {
+		return nil, err
+	}
+
+	var chain *rootcause.AttackChain
+	if strings.TrimSpace(row.AttackChainJSON) != "" {
+		var parsed rootcause.AttackChain
+		if json.Unmarshal([]byte(row.AttackChainJSON), &parsed) == nil && (len(parsed.Stages) > 0 || parsed.RootCause.Summary != "") {
+			chain = &parsed
+		}
+	}
+
+	verdictPayload := &verifier.VerdictPayload{
+		Verdict:    row.Verdict,
+		Confidence: row.Confidence,
+	}
+	plan, err := te.advisor.Recommend(ctx, ticketID, row.AlertID, row.RuleID, row.RuleName, row.Severity, row.EntityType, row.EntityValue, verdictPayload, chain, est)
+	if err != nil {
+		return nil, err
+	}
+
+	planBytes, err := json.Marshal(plan)
+	if err != nil {
+		return nil, fmt.Errorf("marshal action plan: %w", err)
+	}
+	updatedReport := upsertMarkdownSection(row.AgentReport, advisorSectionHeader, "", advisor.FormatMarkdown(plan))
+
+	if _, err := te.store.DB().Exec(`
+		UPDATE tickets
+		SET action_recommendations_json = ?, agent_report = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?
+	`, string(planBytes), updatedReport, ticketID); err != nil {
+		return nil, fmt.Errorf("persist action plan for ticket #%d: %w", ticketID, err)
+	}
+
+	te.persistNewEvidence(ticketID, est, existingIDs)
+	return plan, nil
+}
+
+func upsertMarkdownSection(existingReport, sectionHeader, nextSectionHeader, newSection string) string {
 	cleanExisting := strings.TrimSpace(existingReport)
-	cleanRCA := strings.TrimSpace(rcaSection)
-	if cleanRCA == "" {
+	cleanNew := strings.TrimSpace(newSection)
+	if cleanNew == "" {
 		return existingReport
 	}
 	if cleanExisting == "" {
-		return cleanRCA
+		return cleanNew
 	}
-	if idx := strings.Index(cleanExisting, sectionHeader); idx != -1 {
-		prefix := strings.TrimSpace(cleanExisting[:idx])
-		if prefix == "" {
-			return cleanRCA
+
+	idx := strings.Index(cleanExisting, sectionHeader)
+	if idx == -1 {
+		if nextSectionHeader != "" {
+			if nextIdx := strings.Index(cleanExisting, nextSectionHeader); nextIdx != -1 {
+				prefix := strings.TrimSpace(cleanExisting[:nextIdx])
+				suffix := strings.TrimSpace(cleanExisting[nextIdx:])
+				if prefix == "" {
+					return cleanNew + "\n\n" + suffix
+				}
+				return prefix + "\n\n" + cleanNew + "\n\n" + suffix
+			}
 		}
-		return prefix + "\n\n" + cleanRCA
+		return cleanExisting + "\n\n" + cleanNew
 	}
-	return cleanExisting + "\n\n" + cleanRCA
+
+	prefix := strings.TrimSpace(cleanExisting[:idx])
+	var suffix string
+	if nextSectionHeader != "" {
+		if nextRel := strings.Index(cleanExisting[idx:], nextSectionHeader); nextRel != -1 {
+			suffix = strings.TrimSpace(cleanExisting[idx+nextRel:])
+		}
+	}
+
+	var parts []string
+	if prefix != "" {
+		parts = append(parts, prefix)
+	}
+	parts = append(parts, cleanNew)
+	if suffix != "" {
+		parts = append(parts, suffix)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func appendUniqueField(fields []string, target string) []string {

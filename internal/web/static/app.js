@@ -451,11 +451,32 @@
     }
   }
 
+  function selectRecommendedAction(btn) {
+    if (!btn) return;
+    const action = btn.getAttribute("data-rec-action") || "";
+    const label = btn.getAttribute("data-rec-label") || action;
+    const note = btn.getAttribute("data-rec-note") || "";
+    const sel = document.getElementById("action-select");
+    if (sel && action) {
+      sel.value = action;
+      sel.focus();
+    }
+    const notesEl = document.getElementById("analyst-notes");
+    if (notesEl && note) {
+      if (!notesEl.value.trim() || notesEl.getAttribute("data-autofilled") === "true") {
+        notesEl.value = note;
+        notesEl.setAttribute("data-autofilled", "true");
+      }
+    }
+    toast("info", "추천 조치 선택됨", label + " — 검토 후 '조치 승인 및 티켓 종결'을 눌러 확정하세요.");
+  }
+
   window.Logccino = {
     toast: toast,
     runDailyPipeline: runDailyPipeline,
     runQuickDLPScan: runQuickDLPScan,
     runBatchRCA: runBatchRCA,
+    selectRecommendedAction: selectRecommendedAction,
     syncDACGit: syncDACGit
   };
 })();

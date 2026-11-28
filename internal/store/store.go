@@ -77,6 +77,7 @@ func (s *Store) migrate() error {
 			confidence REAL DEFAULT 0.0,
 			agent_report TEXT DEFAULT '',
 			attack_chain_json TEXT DEFAULT '',
+			action_recommendations_json TEXT DEFAULT '',
 			human_notes TEXT DEFAULT '',
 			approved_by TEXT DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -237,9 +238,15 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migration query error: %s: %w", q, err)
 		}
 	}
-	if _, err := s.db.Exec(`ALTER TABLE tickets ADD COLUMN attack_chain_json TEXT DEFAULT ''`); err != nil {
-		if !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
-			return fmt.Errorf("migration alter tickets add attack_chain_json: %w", err)
+	alterStmts := []string{
+		`ALTER TABLE tickets ADD COLUMN attack_chain_json TEXT DEFAULT ''`,
+		`ALTER TABLE tickets ADD COLUMN action_recommendations_json TEXT DEFAULT ''`,
+	}
+	for _, stmt := range alterStmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+				return fmt.Errorf("migration alter statement error (%s): %w", stmt, err)
+			}
 		}
 	}
 	return nil

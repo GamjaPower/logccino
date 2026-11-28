@@ -12,6 +12,7 @@ import (
 	"logccino/internal/llm"
 	"logccino/internal/splunk"
 	"logccino/internal/store"
+	"logccino/internal/triage/advisor"
 	"logccino/internal/triage/collector"
 	"logccino/internal/triage/rootcause"
 )
@@ -143,5 +144,26 @@ func TestRunRCAForExistingTicketPreservesStatusAndAppendsEvidence(t *testing.T) 
 	_ = st.DB().QueryRow(`SELECT COUNT(*) FROM evidence WHERE ticket_id = ?`, tid).Scan(&evCount)
 	if evCount != 3 {
 		t.Fatalf("expected 3 evidence rows (E1 preserved + E2 + E3), got %d", evCount)
+	}
+
+	// Now run standalone Action Advisor on existing ticket and verify section 8 + section 9 coexist cleanly
+	plan, err := te.RunActionAdvisorForTicket(context.Background(), tid)
+	if err != nil {
+		t.Fatalf("RunActionAdvisorForTicket failed: %v", err)
+	}
+	if plan.PrimaryAction == "" || len(plan.Recommendations) == 0 {
+		t.Fatalf("expected valid recommended action plan, got %+v", plan)
+	}
+	var actionJSON string
+	_ = st.DB().QueryRow(`SELECT agent_report, action_recommendations_json, status FROM tickets WHERE id = ?`, tid).Scan(&report, &actionJSON, &status)
+	if status != "resolved" {
+		t.Fatalf("expected status preserved after advisor run, got %s", status)
+	}
+	if strings.Count(report, rcaSectionHeader) != 1 || strings.Count(report, advisorSectionHeader) != 1 {
+		t.Fatalf("expected single section 8 & section 9 headers, got report:\n%s", report)
+	}
+	var parsedPlan advisor.ActionPlan
+	if err := json.Unmarshal([]byte(actionJSON), &parsedPlan); err != nil || parsedPlan.PrimaryAction == "" {
+		t.Fatalf("expected persisted action_recommendations_json, got %q (err=%v)", actionJSON, err)
 	}
 }

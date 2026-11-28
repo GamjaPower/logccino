@@ -40,6 +40,7 @@ import (
 	"logccino/internal/skills"
 	"logccino/internal/splunk"
 	"logccino/internal/store"
+	"logccino/internal/triage/advisor"
 	"logccino/internal/triage/collector"
 	"logccino/internal/triage/judge"
 	"logccino/internal/triage/rebuttal"
@@ -211,6 +212,10 @@ func main() {
 	rcAgent := rootcause.New(judgeCli, spClient, st)
 	rcAgent.SetRedactFields(cfg.LLMRedactFields)
 	tEngine.SetRootCauseAgent(rcAgent)
+
+	advAgent := advisor.New(judgeCli, st)
+	advAgent.SetRedactFields(cfg.LLMRedactFields)
+	tEngine.SetActionAdvisor(advAgent)
 
 	schemaPath := filepath.Join(activeRulesPath, "contracts", "rule.schema.json")
 	profilesDir := filepath.Join(activeRulesPath, "source_profiles")
@@ -412,6 +417,7 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("POST /tickets/{id}/approve", s.handleApproveAction)
 	s.mux.HandleFunc("POST /tickets/{id}/retriage", s.handleTicketRetriage)
 	s.mux.HandleFunc("POST /tickets/{id}/rca", s.handleTicketRCA)
+	s.mux.HandleFunc("POST /tickets/{id}/recommend-actions", s.handleTicketRecommendActions)
 	s.mux.HandleFunc("GET /rules", s.handleRulesView)
 	s.mux.HandleFunc("GET /rules/{id}", s.handleRuleDetailView)
 	s.mux.HandleFunc("GET /rulemaker", s.handleRuleMakerView)
@@ -448,6 +454,7 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("GET /api/status", s.handleReadyz)
 	s.mux.HandleFunc("GET /api/tickets", s.handleTicketsAPI)
 	s.mux.HandleFunc("POST /api/tickets/{id}/rca", s.handleTicketRCAAPI)
+	s.mux.HandleFunc("POST /api/tickets/{id}/recommend-actions", s.handleTicketRecommendActionsAPI)
 	s.mux.HandleFunc("POST /api/tickets/rca/backfill", s.handleTicketsRCABackfillAPI)
 	s.mux.HandleFunc("GET /api/metrics", s.handleMetricsAPI)
 	s.mux.HandleFunc("GET /api/llm/calls", s.handleLLMCallsAPI)
@@ -955,9 +962,9 @@ func (s *Server) handleTicketDetailView(w http.ResponseWriter, r *http.Request) 
 
 	var view web.TicketDetailView
 	view.Ticket.ID = id
-	var attackChainJSON string
+	var attackChainJSON, actionRecJSON string
 	err := s.store.DB().QueryRow(`
-		SELECT alert_id, rule_id, rule_name, severity, entity_type, entity_value, status, COALESCE(verdict, ''), confidence, COALESCE(agent_report, ''), COALESCE(attack_chain_json, ''), COALESCE(human_notes, ''), COALESCE(approved_by, ''), created_at, updated_at
+		SELECT alert_id, rule_id, rule_name, severity, entity_type, entity_value, status, COALESCE(verdict, ''), confidence, COALESCE(agent_report, ''), COALESCE(attack_chain_json, ''), COALESCE(action_recommendations_json, ''), COALESCE(human_notes, ''), COALESCE(approved_by, ''), created_at, updated_at
 		FROM tickets WHERE id = ?
 	`, id).Scan(
 		&view.Ticket.AlertID,
@@ -971,6 +978,7 @@ func (s *Server) handleTicketDetailView(w http.ResponseWriter, r *http.Request) 
 		&view.Ticket.Confidence,
 		&view.ReportRaw,
 		&attackChainJSON,
+		&actionRecJSON,
 		&view.HumanNotes,
 		&view.ApprovedBy,
 		&view.Ticket.CreatedAt,
@@ -985,6 +993,12 @@ func (s *Server) handleTicketDetailView(w http.ResponseWriter, r *http.Request) 
 		var chain rootcause.AttackChain
 		if uErr := json.Unmarshal([]byte(attackChainJSON), &chain); uErr == nil && (len(chain.Stages) > 0 || chain.RootCause.Summary != "") {
 			view.AttackChain = &chain
+		}
+	}
+	if strings.TrimSpace(actionRecJSON) != "" {
+		var plan advisor.ActionPlan
+		if uErr := json.Unmarshal([]byte(actionRecJSON), &plan); uErr == nil && len(plan.Recommendations) > 0 {
+			view.ActionPlan = &plan
 		}
 	}
 
@@ -1240,6 +1254,52 @@ func (s *Server) handleTicketsRCABackfillAPI(w http.ResponseWriter, r *http.Requ
 		"failed":    failed,
 		"remaining": remaining,
 		"results":   results,
+	})
+}
+
+func (s *Server) handleTicketRecommendActions(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid ticket id", http.StatusBadRequest)
+		return
+	}
+
+	tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	if _, err := s.triageEngine.RunActionAdvisorForTicket(tCtx, id); err != nil {
+		http.Error(w, fmt.Sprintf("Action advisor error: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if next := strings.TrimSpace(r.FormValue("next")); next != "" {
+		http.Redirect(w, r, safeNextRedirect(next), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/tickets/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleTicketRecommendActionsAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	idStr := r.PathValue("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid ticket id"})
+		return
+	}
+
+	tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	plan, err := s.triageEngine.RunActionAdvisorForTicket(tCtx, id)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ticket_id":   id,
+		"action_plan": plan,
 	})
 }
 

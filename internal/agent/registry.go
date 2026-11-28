@@ -113,6 +113,18 @@ Ensure stats/by clauses preserve entity_fields and suggest realistic tuning thre
 Trace every incident from its initial root cause through the observed current stage to potential final compromise using grounded Splunk searches (search_splunk) and pre-collected evidence.
 Never fabricate indicators, evidence IDs, or negative claims when evidence status is error/denied/timeout.`,
 		},
+		{
+			Name:              "response-action-advisor",
+			Role:              "Incident Response Action Advisor",
+			Description:       "탐지 증거, 근본 원인 및 공격 진행 단계를 종합하여 7가지 실행 조치(소명·IP/도메인 차단·단말 격리·튜닝·에스컬레이션·오탐종결) 중 최적 조치와 정확한 사유를 추천",
+			Model:             "",
+			AllowedSkills:     "*",
+			AllowedMCPServers: "*",
+			MaxSteps:          2,
+			Enabled:           true,
+			SystemPrompt: `You are an Incident Response Action Advisor inside Logccino SOC.
+Recommend concrete HITL containment/remediation actions grounded strictly in verified evidence IDs, root cause, and current attack stage, and explain accurately why each action is recommended.`,
+		},
 	}
 
 	for _, sa := range defaults {

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"logccino/internal/triage/advisor"
 )
 
 // Renderer compiles embedded Go html/templates with isolated per-page template
@@ -58,6 +60,7 @@ func NewRenderer() (*Renderer, error) {
 		"prettyJSON":       prettyJSON,
 		"chainStatusClass": chainStatusClass,
 		"chainStatusLabel": chainStatusLabel,
+		"actionLabel":      advisor.ActionLabel,
 	}
 
 	templates := make(map[string]*template.Template, len(pageNames))

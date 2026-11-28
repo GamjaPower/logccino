@@ -216,6 +216,85 @@
 
   <!-- Sticky Right Decision & Audit Rail -->
   <aside class="sticky-rail">
+    <!-- AI Recommended Actions Card -->
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">AI 추천 실행 조치 (Recommended Actions)</h2>
+          <div class="card-subtitle">근거·공격 단계 기반 우선순위 대응 권고 및 사유</div>
+        </div>
+        <form method="POST" action="/tickets/{{$t.ID}}/recommend-actions" style="display:inline;" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='분석 중...';">
+          <button type="submit" class="btn btn-secondary btn-sm">{{if $d.ActionPlan}}추천 갱신{{else}}조치 추천 생성{{end}}</button>
+        </form>
+      </div>
+      <div class="card-body">
+        {{if $d.ActionPlan}}
+        {{$ap := $d.ActionPlan}}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          {{if $ap.Verified}}
+          <span class="pill pill-success"><span class="pill-dot"></span>근거 검증 완료</span>
+          {{else}}
+          <span class="pill pill-warning"><span class="pill-dot"></span>검증 경고 {{len $ap.VerificationWarnings}}건</span>
+          {{end}}
+          <span class="mono text-muted" style="font-size:11.5px;">총 {{len $ap.Recommendations}}개 권고</span>
+        </div>
+
+        {{if $ap.OverallStrategy}}
+        <div class="rec-strategy-box">{{$ap.OverallStrategy}}</div>
+        {{end}}
+
+        {{if $ap.VerificationWarnings}}
+        <div class="chain-warnings-box" style="margin-bottom:10px;font-size:12px;">
+          <strong>조치 권고 검증 경고:</strong>
+          <ul>
+            {{range $ap.VerificationWarnings}}
+            <li>{{.}}</li>
+            {{end}}
+          </ul>
+        </div>
+        {{end}}
+
+        <div class="rec-action-list">
+          {{range $ap.Recommendations}}
+          <div class="rec-action-card {{if eq .Rank 1}}is-primary{{end}}">
+            <div class="rec-action-head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="pill {{if eq .Rank 1}}pill-critical{{else}}pill-neutral{{end}}">{{.Rank}}순위{{if eq .Rank 1}} 추천{{end}}</span>
+                <span class="pill {{sevClass .Priority}}">{{upper .Priority}}</span>
+              </div>
+              <span class="mono text-muted" style="font-size:11.5px;">신뢰도 {{pct .Confidence}}%</span>
+            </div>
+            <div class="rec-action-title">{{actionLabel .Action}}</div>
+            <div class="rec-action-rationale"><strong>추천 사유:</strong> {{.Rationale}}</div>
+            <div class="rec-action-meta">
+              {{if .Target}}<span class="tag">대상: {{.Target}}</span>{{end}}
+              {{range .EvidenceIDs}}<span class="cite-chip">근거: {{.}}</span>{{end}}
+            </div>
+            {{if or .ExpectedImpact .RiskNote}}
+            <div class="rec-impact-row">
+              {{if .ExpectedImpact}}<div><strong>기대 효과:</strong> {{.ExpectedImpact}}</div>{{end}}
+              {{if .RiskNote}}<div><strong>주의사항:</strong> {{.RiskNote}}</div>{{end}}
+            </div>
+            {{end}}
+            <button type="button" class="btn btn-secondary btn-sm" style="width:100%;"
+              data-rec-action="{{.Action}}"
+              data-rec-label="{{actionLabel .Action}}"
+              data-rec-note="[AI {{.Rank}}순위 추천 사유] {{.Rationale}}"
+              onclick="window.Logccino.selectRecommendedAction(this)">이 조치 선택</button>
+          </div>
+          {{end}}
+        </div>
+        {{else}}
+        <div class="text-secondary" style="font-size:12.5px;margin-bottom:10px;">
+          아직 이 티켓에 대한 실행 조치 추천이 생성되지 않았습니다. 아래 버튼을 누르면 기존 판정/상태를 바꾸지 않고 최적의 실행 조치와 정확한 사유를 생성합니다.
+        </div>
+        <form method="POST" action="/tickets/{{$t.ID}}/recommend-actions" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='실행 조치 분석 중...';">
+          <button type="submit" class="btn btn-primary btn-sm" style="width:100%;">AI 실행 조치 추천 생성</button>
+        </form>
+        {{end}}
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-header">
         <div>
@@ -228,13 +307,13 @@
           <div class="form-group">
             <label class="form-label" for="action-select">실행 조치 유형</label>
             <select id="action-select" name="action" class="form-control">
-              <option value="request_justification">사용자 소명 요청 발송 (DLP Justification)</option>
-              <option value="block_ip">차단 목록 등록 및 엔티티 격리 (Blocklist)</option>
-              <option value="block_domain">비인가 외부 도메인 차단 요청</option>
-              <option value="isolate_endpoint">단말 호스트 네트워크 격리 승인</option>
-              <option value="tune_rule">탐지 규칙 예외/튜닝 변경 요청 (CR)</option>
-              <option value="escalate">상위 침해대응(CERT) 에스컬레이션</option>
-              <option value="dismiss_fp">오탐(False Positive) 종결 처리</option>
+              <option value="request_justification" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "request_justification")}}selected{{end}}>사용자 소명 요청 발송 (DLP Justification)</option>
+              <option value="block_ip" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "block_ip")}}selected{{end}}>차단 목록 등록 및 엔티티 격리 (Blocklist)</option>
+              <option value="block_domain" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "block_domain")}}selected{{end}}>비인가 외부 도메인 차단 요청</option>
+              <option value="isolate_endpoint" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "isolate_endpoint")}}selected{{end}}>단말 호스트 네트워크 격리 승인</option>
+              <option value="tune_rule" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "tune_rule")}}selected{{end}}>탐지 규칙 예외/튜닝 변경 요청 (CR)</option>
+              <option value="escalate" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "escalate")}}selected{{end}}>상위 침해대응(CERT) 에스컬레이션</option>
+              <option value="dismiss_fp" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "dismiss_fp")}}selected{{end}}>오탐(False Positive) 종결 처리</option>
             </select>
           </div>
           <div class="form-group">

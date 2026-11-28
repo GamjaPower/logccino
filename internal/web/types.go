@@ -12,6 +12,7 @@ import (
 	"logccino/internal/mcp"
 	"logccino/internal/metrics"
 	"logccino/internal/skills"
+	"logccino/internal/triage/advisor"
 	"logccino/internal/triage/rootcause"
 )
 
@@ -147,6 +148,7 @@ type TicketDetailView struct {
 	UpdatedAt   time.Time
 	ReportRaw   string
 	AttackChain *rootcause.AttackChain
+	ActionPlan  *advisor.ActionPlan
 	Evidence    []EvidenceItem
 	ActionLogs  []ActionLogItem
 }

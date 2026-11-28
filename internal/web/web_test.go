@@ -16,6 +16,7 @@ import (
 	"logccino/internal/dac/schema"
 	"logccino/internal/mcp"
 	"logccino/internal/skills"
+	"logccino/internal/triage/advisor"
 	"logccino/internal/triage/rootcause"
 )
 
@@ -98,11 +99,29 @@ func TestRendererAllPages(t *testing.T) {
 							{Order: 3, Phase: "Impact", Title: "2차 기밀 유출 확대", Description: "추가 계정 반출 위험", Status: "potential_next", Mitigation: "계정 세션 종료"},
 						},
 					},
+					ActionPlan: &advisor.ActionPlan{
+						OverallStrategy: "비인가 클라우드 반출 차단 및 사용자 소명 확인",
+						PrimaryAction:   "request_justification",
+						Verified:        true,
+						Recommendations: []advisor.Recommendation{
+							{
+								Rank:           1,
+								Action:         "request_justification",
+								Priority:       "high",
+								Confidence:     0.9,
+								Target:         "user-hong",
+								Rationale:      "E1에서 user-hong의 비인가 클라우드 업로드가 확인되어 업무 목적 소명이 필요합니다.",
+								EvidenceIDs:    []string{"E1"},
+								ExpectedImpact: "업무 정당성 확인 및 재발 방지",
+								RiskNote:       "고의 유출 의심 시 즉시 에스컬레이션",
+							},
+						},
+					},
 					Evidence:   []EvidenceItem{{ID: "E1", SPLQuery: "original_alert", TimeRange: "now", Status: "ok", RowCount: 1, SummaryJSON: `[{"user":"user-hong"}]`}},
 					ActionLogs: []ActionLogItem{{ID: 1, ActionType: "request_justification", Target: "user-hong", ApprovedBy: "analyst", ExecutedAt: now, Status: "success"}},
 				},
 			},
-			want: "chain-thread",
+			want: "rec-action-card",
 		},
 		{
 			page: "rules",
