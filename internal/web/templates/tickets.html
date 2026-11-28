@@ -6,6 +6,11 @@
     <p class="page-subtitle">Splunk 경보 기반 자동 증거 수집, 멀티 에이전트 판정 및 분석가 최종 조치 승인 대기열</p>
   </div>
   <div class="page-actions">
+    {{if gt $d.MissingRCACount 0}}
+    <button type="button" class="btn btn-secondary" data-rca-batch-ids="{{$d.MissingRCAIDs}}" onclick="window.Logccino.runBatchRCA(this)">
+      기존 티켓 일괄 RCA 분석 ({{$d.MissingRCACount}}건)
+    </button>
+    {{end}}
     <button type="button" class="btn btn-primary" onclick="window.Logccino.runQuickDLPScan(this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
       <span>정보유출 탐지 즉시 스캔</span>
@@ -29,6 +34,9 @@
   </button>
   <button type="button" class="filter-pill-btn" data-quick-filter-target="tickets-table" data-quick-attr="verdict" data-quick-val="needs_more_info">
     <span>추가 확인 필요</span><span class="filter-pill-count">{{$d.NeedsMoreInfoCnt}}</span>
+  </button>
+  <button type="button" class="filter-pill-btn" data-quick-filter-target="tickets-table" data-quick-attr="rca" data-quick-val="missing">
+    <span>RCA 미분석</span><span class="filter-pill-count">{{$d.MissingRCACount}}</span>
   </button>
 </div>
 
@@ -59,6 +67,11 @@
         <option value="benign_true_positive">Benign TP</option>
         <option value="false_positive">False Positive</option>
       </select>
+      <select class="select-input" data-filter-attr="rca" aria-label="Filter by RCA">
+        <option value="all">RCA: 전체</option>
+        <option value="done">RCA 완료</option>
+        <option value="missing">RCA 미분석</option>
+      </select>
     </div>
     <span class="mono text-muted" style="font-size:12px;" data-filter-count></span>
   </div>
@@ -73,6 +86,7 @@
           <th>탐지 규칙</th>
           <th>대상 엔티티</th>
           <th>AI 판정</th>
+          <th>RCA</th>
           <th>신뢰도</th>
           <th>상태</th>
           <th>생성 일시</th>
@@ -81,7 +95,7 @@
       </thead>
       <tbody>
         {{range $d.Tickets}}
-        <tr data-row data-severity="{{.Severity}}" data-status="{{.Status}}" data-verdict="{{.Verdict}}">
+        <tr data-row data-severity="{{.Severity}}" data-status="{{.Status}}" data-verdict="{{.Verdict}}" data-rca="{{if .HasRCA}}done{{else}}missing{{end}}">
           <td class="mono"><a href="/tickets/{{.ID}}" style="font-weight:700;">#{{.ID}}</a></td>
           <td><span class="pill {{sevClass .Severity}}"><span class="pill-dot"></span>{{upper .Severity}}</span></td>
           <td>
@@ -94,6 +108,13 @@
           </td>
           <td><span class="pill {{verdictClass .Verdict}}">{{verdictLabel .Verdict}}</span></td>
           <td>
+            {{if .HasRCA}}
+            <span class="pill pill-success">RCA 완료</span>
+            {{else}}
+            <span class="pill pill-neutral">미분석</span>
+            {{end}}
+          </td>
+          <td>
             <div class="confidence-cell">
               <div class="progress"><div class="progress-fill" style="width:{{pct .Confidence}}%;"></div></div>
               <span class="mono" style="font-size:12px;">{{pct .Confidence}}%</span>
@@ -101,7 +122,12 @@
           </td>
           <td><span class="pill {{statusClass .Status}}"><span class="pill-dot"></span>{{statusLabel .Status}}</span></td>
           <td class="mono text-secondary" style="font-size:12px;">{{formatTime .CreatedAt}}</td>
-          <td style="text-align:right;">
+          <td style="text-align:right;white-space:nowrap;">
+            {{if not .HasRCA}}
+            <form method="POST" action="/tickets/{{.ID}}/rca" style="display:inline;" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='분석중...';">
+              <button type="submit" class="btn btn-primary btn-sm">RCA 실행</button>
+            </form>
+            {{end}}
             <a href="/tickets/{{.ID}}" class="btn btn-secondary btn-sm">상세 분석</a>
           </td>
         </tr>

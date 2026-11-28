@@ -67,11 +67,11 @@ func TestRendererAllPages(t *testing.T) {
 			data: PageData{
 				Title: "Tickets", ActiveNav: "tickets",
 				Data: TicketsView{
-					TotalCount: 1, PendingCount: 1,
-					Tickets: []TicketSummary{{ID: 11, AlertID: "23f6", RuleID: "DET-DLP-0001", RuleName: "DLP Rule", Severity: "high", EntityType: "user", EntityValue: "user-hong", Status: "pending_review", Verdict: "true_positive", Confidence: 0.95, CreatedAt: now}},
+					TotalCount: 1, PendingCount: 1, MissingRCACount: 1, MissingRCAIDs: "11",
+					Tickets: []TicketSummary{{ID: 11, AlertID: "23f6", RuleID: "DET-DLP-0001", RuleName: "DLP Rule", Severity: "high", EntityType: "user", EntityValue: "user-hong", Status: "pending_review", Verdict: "true_positive", Confidence: 0.95, HasRCA: false, CreatedAt: now}},
 				},
 			},
-			want: "user-hong",
+			want: "/tickets/11/rca",
 		},
 		{
 			page: "ticket_detail",

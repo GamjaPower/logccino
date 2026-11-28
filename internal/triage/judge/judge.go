@@ -274,6 +274,122 @@ Analyze the pre-collected evidence above and provide your triage verdict conform
 	return &payload, finalReport, nil
 }
 
+// RunRCAForTicket executes Root Cause & Attack-Chain analysis on an already-detected ticket
+// without overwriting its existing verdict, confidence, human_notes, approved_by, or status.
+func (te *TriageEngine) RunRCAForTicket(ctx context.Context, ticketID int) (*rootcause.AttackChain, int, error) {
+	if te == nil || te.store == nil || te.store.DB() == nil {
+		return nil, 0, fmt.Errorf("triage store not initialized")
+	}
+	if te.rootCause == nil {
+		return nil, 0, fmt.Errorf("rootcause agent not initialized")
+	}
+
+	var alertID, ruleID, ruleName, severity, entityType, entityValue, verdict, existingReport string
+	var confidence float64
+	err := te.store.DB().QueryRow(`
+		SELECT alert_id, rule_id, rule_name, severity, entity_type, entity_value, COALESCE(verdict, ''), confidence, COALESCE(agent_report, '')
+		FROM tickets WHERE id = ?
+	`, ticketID).Scan(&alertID, &ruleID, &ruleName, &severity, &entityType, &entityValue, &verdict, &confidence, &existingReport)
+	if err != nil {
+		return nil, 0, fmt.Errorf("load ticket #%d: %w", ticketID, err)
+	}
+
+	est := evidence.NewStore(ticketID)
+	existingIDs := make(map[string]bool)
+	evRows, evErr := te.store.DB().Query(`
+		SELECT evidence_id, spl_query, time_range, status, row_count, COALESCE(summary_json, '')
+		FROM evidence WHERE ticket_id = ? ORDER BY id ASC
+	`, ticketID)
+	if evErr == nil {
+		defer evRows.Close()
+		for evRows.Next() {
+			var eid, splQ, tr, stStr, sumJSON string
+			var rowCnt int
+			if scanErr := evRows.Scan(&eid, &splQ, &tr, &stStr, &rowCnt, &sumJSON); scanErr == nil {
+				var raw []map[string]any
+				if strings.TrimSpace(sumJSON) != "" && sumJSON != "null" {
+					_ = json.Unmarshal([]byte(sumJSON), &raw)
+				}
+				est.AddExisting(eid, splQ, tr, evidence.Status(stStr), rowCnt, sumJSON, raw)
+				existingIDs[eid] = true
+			}
+		}
+	}
+
+	// Legacy ticket with zero stored evidence rows: run deterministic baseline collection first
+	if len(est.List()) == 0 && te.collector != nil {
+		alertData := map[string]any{
+			"alert_id":     alertID,
+			"rule_id":      ruleID,
+			"rule_name":    ruleName,
+			"severity":     severity,
+			"entity_type":  entityType,
+			"entity_value": entityValue,
+		}
+		if colErr := te.collector.Collect(ctx, est, ruleID, entityType, entityValue, alertData); colErr != nil {
+			return nil, 0, fmt.Errorf("baseline evidence collection error: %w", colErr)
+		}
+	}
+
+	verdictPayload := &verifier.VerdictPayload{
+		Verdict:    verdict,
+		Confidence: confidence,
+	}
+	chain, err := te.rootCause.Investigate(ctx, ticketID, alertID, ruleID, entityType, entityValue, verdictPayload, est)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	chainBytes, err := json.Marshal(chain)
+	if err != nil {
+		return nil, 0, fmt.Errorf("marshal attack chain: %w", err)
+	}
+	updatedReport := upsertRCAMarkdownSection(existingReport, rootcause.FormatMarkdown(chain))
+
+	if _, err := te.store.DB().Exec(`
+		UPDATE tickets
+		SET attack_chain_json = ?, agent_report = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?
+	`, string(chainBytes), updatedReport, ticketID); err != nil {
+		return nil, 0, fmt.Errorf("persist attack chain for ticket #%d: %w", ticketID, err)
+	}
+
+	addedCount := 0
+	for _, it := range est.List() {
+		if existingIDs[it.ID] {
+			continue
+		}
+		if _, insErr := te.store.DB().Exec(`
+			INSERT INTO evidence (ticket_id, evidence_id, spl_query, time_range, status, row_count, summary_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+		`, ticketID, it.ID, it.Query, it.TimeRange, string(it.Status), it.RowCount, it.SummaryJSON); insErr == nil {
+			addedCount++
+		}
+	}
+
+	return chain, addedCount, nil
+}
+
+func upsertRCAMarkdownSection(existingReport, rcaSection string) string {
+	const sectionHeader = "### 8. 근본 원인 및 공격 경로 추적"
+	cleanExisting := strings.TrimSpace(existingReport)
+	cleanRCA := strings.TrimSpace(rcaSection)
+	if cleanRCA == "" {
+		return existingReport
+	}
+	if cleanExisting == "" {
+		return cleanRCA
+	}
+	if idx := strings.Index(cleanExisting, sectionHeader); idx != -1 {
+		prefix := strings.TrimSpace(cleanExisting[:idx])
+		if prefix == "" {
+			return cleanRCA
+		}
+		return prefix + "\n\n" + cleanRCA
+	}
+	return cleanExisting + "\n\n" + cleanRCA
+}
+
 func appendUniqueField(fields []string, target string) []string {
 	for _, f := range fields {
 		if f == target {

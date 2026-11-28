@@ -411,6 +411,7 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("GET /tickets/{id}", s.handleTicketDetailView)
 	s.mux.HandleFunc("POST /tickets/{id}/approve", s.handleApproveAction)
 	s.mux.HandleFunc("POST /tickets/{id}/retriage", s.handleTicketRetriage)
+	s.mux.HandleFunc("POST /tickets/{id}/rca", s.handleTicketRCA)
 	s.mux.HandleFunc("GET /rules", s.handleRulesView)
 	s.mux.HandleFunc("GET /rules/{id}", s.handleRuleDetailView)
 	s.mux.HandleFunc("GET /rulemaker", s.handleRuleMakerView)
@@ -446,6 +447,8 @@ func (s *Server) setupRoutes() {
 	// API
 	s.mux.HandleFunc("GET /api/status", s.handleReadyz)
 	s.mux.HandleFunc("GET /api/tickets", s.handleTicketsAPI)
+	s.mux.HandleFunc("POST /api/tickets/{id}/rca", s.handleTicketRCAAPI)
+	s.mux.HandleFunc("POST /api/tickets/rca/backfill", s.handleTicketsRCABackfillAPI)
 	s.mux.HandleFunc("GET /api/metrics", s.handleMetricsAPI)
 	s.mux.HandleFunc("GET /api/llm/calls", s.handleLLMCallsAPI)
 	s.mux.HandleFunc("GET /api/testdata/status", s.handleTestDataStatus)
@@ -903,15 +906,19 @@ func maxInt(a, b int) int {
 
 func (s *Server) handleTicketsView(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.DB().Query(`
-		SELECT id, alert_id, rule_id, rule_name, severity, entity_type, entity_value, status, COALESCE(verdict, ''), confidence, created_at 
+		SELECT id, alert_id, rule_id, rule_name, severity, entity_type, entity_value, status, COALESCE(verdict, ''), confidence,
+		       CASE WHEN COALESCE(attack_chain_json, '') != '' THEN 1 ELSE 0 END AS has_rca, created_at 
 		FROM tickets ORDER BY id DESC LIMIT 100
 	`)
 	var view web.TicketsView
+	var missingIDStrs []string
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var t web.TicketSummary
-			_ = rows.Scan(&t.ID, &t.AlertID, &t.RuleID, &t.RuleName, &t.Severity, &t.EntityType, &t.EntityValue, &t.Status, &t.Verdict, &t.Confidence, &t.CreatedAt)
+			var hasRCAInt int
+			_ = rows.Scan(&t.ID, &t.AlertID, &t.RuleID, &t.RuleName, &t.Severity, &t.EntityType, &t.EntityValue, &t.Status, &t.Verdict, &t.Confidence, &hasRCAInt, &t.CreatedAt)
+			t.HasRCA = hasRCAInt == 1
 			view.Tickets = append(view.Tickets, t)
 			view.TotalCount++
 			if t.Status == "resolved" {
@@ -924,8 +931,15 @@ func (s *Server) handleTicketsView(w http.ResponseWriter, r *http.Request) {
 			} else if t.Verdict == "needs_more_info" {
 				view.NeedsMoreInfoCnt++
 			}
+			if t.HasRCA {
+				view.RCACount++
+			} else {
+				view.MissingRCACount++
+				missingIDStrs = append(missingIDStrs, strconv.Itoa(t.ID))
+			}
 		}
 	}
+	view.MissingRCAIDs = strings.Join(missingIDStrs, ",")
 
 	pd := s.basePageData(r.Context(), "인시던트 티켓", "Operations", "tickets", []web.Breadcrumb{
 		{Label: "Operations"},
@@ -1118,6 +1132,115 @@ func (s *Server) handleTicketRetriage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/tickets/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleTicketRCA(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid ticket id", http.StatusBadRequest)
+		return
+	}
+
+	tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	if _, _, err := s.triageEngine.RunRCAForTicket(tCtx, id); err != nil {
+		http.Error(w, fmt.Sprintf("RCA error: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if next := strings.TrimSpace(r.FormValue("next")); next != "" {
+		http.Redirect(w, r, safeNextRedirect(next), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/tickets/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleTicketRCAAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	idStr := r.PathValue("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid ticket id"})
+		return
+	}
+
+	tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	chain, added, err := s.triageEngine.RunRCAForTicket(tCtx, id)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ticket_id":      id,
+		"evidence_added": added,
+		"attack_chain":   chain,
+	})
+}
+
+func (s *Server) handleTicketsRCABackfillAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+	if limit <= 0 {
+		limit = 5
+	}
+	if limit > 20 {
+		limit = 20
+	}
+
+	rows, err := s.store.DB().Query(`
+		SELECT id FROM tickets
+		WHERE COALESCE(attack_chain_json, '') = ''
+		ORDER BY id DESC LIMIT ?
+	`, limit)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	var ids []int
+	for rows.Next() {
+		var id int
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+
+	type itemRes struct {
+		TicketID      int    `json:"ticket_id"`
+		Status        string `json:"status"`
+		EvidenceAdded int    `json:"evidence_added,omitempty"`
+		Error         string `json:"error,omitempty"`
+	}
+	results := make([]itemRes, 0, len(ids))
+	succeeded, failed := 0, 0
+	for _, id := range ids {
+		tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		_, added, rErr := s.triageEngine.RunRCAForTicket(tCtx, id)
+		cancel()
+		if rErr != nil {
+			failed++
+			results = append(results, itemRes{TicketID: id, Status: "error", Error: rErr.Error()})
+		} else {
+			succeeded++
+			results = append(results, itemRes{TicketID: id, Status: "ok", EvidenceAdded: added})
+		}
+	}
+
+	var remaining int
+	_ = s.store.DB().QueryRow(`SELECT COUNT(*) FROM tickets WHERE COALESCE(attack_chain_json, '') = ''`).Scan(&remaining)
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"processed": len(ids),
+		"succeeded": succeeded,
+		"failed":    failed,
+		"remaining": remaining,
+		"results":   results,
+	})
 }
 
 func createTuningChangeRequest(st *store.Store, rulesBaseDir, ruleID, ruleName, actor, notes string) string {

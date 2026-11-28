@@ -418,10 +418,44 @@
     setInterval(pollHealth, 30000);
   });
 
+  async function runBatchRCA(btn) {
+    if (!btn) return;
+    const raw = (btn.getAttribute("data-rca-batch-ids") || "").trim();
+    const ids = raw ? raw.split(",").map(function (s) { return s.trim(); }).filter(Boolean) : [];
+    if (!ids.length) {
+      toast("info", "RCA 대상 없음", "모든 티켓에 이미 RCA 분석이 완료되어 있습니다.");
+      return;
+    }
+    btn.disabled = true;
+    const orig = btn.innerHTML;
+    let ok = 0;
+    let fail = 0;
+    for (let i = 0; i < ids.length; i++) {
+      btn.textContent = "RCA 분석 중 (" + (i + 1) + "/" + ids.length + ")...";
+      try {
+        const resp = await fetch("/api/tickets/" + encodeURIComponent(ids[i]) + "/rca", { method: "POST" });
+        if (!resp.ok) {
+          fail++;
+        } else {
+          ok++;
+        }
+      } catch (e) {
+        fail++;
+      }
+    }
+    toast(fail > 0 ? "warning" : "success", "일괄 RCA 분석 완료", "성공 " + ok + "건" + (fail > 0 ? ", 실패 " + fail + "건" : ""));
+    setTimeout(function () { window.location.reload(); }, 800);
+    if (ok === 0 && fail > 0) {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
   window.Logccino = {
     toast: toast,
     runDailyPipeline: runDailyPipeline,
     runQuickDLPScan: runQuickDLPScan,
+    runBatchRCA: runBatchRCA,
     syncDACGit: syncDACGit
   };
 })();

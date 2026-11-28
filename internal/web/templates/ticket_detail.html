@@ -46,6 +46,9 @@
           {{else}}
           <span class="pill pill-warning"><span class="pill-dot"></span>검증 경고 {{len $ac.VerificationWarnings}}건</span>
           {{end}}
+          <form method="POST" action="/tickets/{{$t.ID}}/rca" style="display:inline;" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='RCA 재분석 중...';">
+            <button type="submit" class="btn btn-secondary btn-sm">RCA 재실행</button>
+          </form>
         </div>
       </div>
       <div class="card-body">
@@ -124,12 +127,15 @@
       <div class="card-header">
         <div>
           <h2 class="card-title">실타래 공격 경로 및 근본 원인 분석 (Root Cause &amp; Attack Chain)</h2>
-          <div class="card-subtitle">아직 근본 원인·공격 경로 분석 데이터가 생성되지 않았습니다.</div>
+          <div class="card-subtitle">기존 탐지 티켓입니다. 기존 판정·승인 상태를 유지한 채 RCA 분석만 단독 실행할 수 있습니다.</div>
         </div>
+        <form method="POST" action="/tickets/{{$t.ID}}/rca" style="display:inline;" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='RCA 분석 중...';">
+          <button type="submit" class="btn btn-primary btn-sm">RCA 근본 원인 분석 실행</button>
+        </form>
       </div>
       <div class="card-body">
         <div class="text-secondary" style="font-size:13px;">
-          우측 상단 <strong>AI 재분석 (Re-triage)</strong> 버튼을 실행하면 Splunk 교차 검색으로 근본 원인과 공격 경로를 실타래처럼 추적합니다.
+          우측 상단 <strong>RCA 근본 원인 분석 실행</strong> 버튼을 누르면 기존 판정/승인 상태는 그대로 보존하면서 Splunk 교차 검색으로 근본 원인과 공격 경로를 추적합니다. (전체 재판정이 필요하면 상단의 <strong>AI 재분석 (Re-triage)</strong>를 실행하세요.)
         </div>
       </div>
     </div>

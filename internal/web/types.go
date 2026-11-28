@@ -58,6 +58,7 @@ type TicketSummary struct {
 	Status      string
 	Verdict     string
 	Confidence  float64
+	HasRCA      bool
 	CreatedAt   time.Time
 }
 
@@ -133,6 +134,9 @@ type TicketsView struct {
 	ResolvedCount    int
 	TruePositiveCnt  int
 	NeedsMoreInfoCnt int
+	RCACount         int
+	MissingRCACount  int
+	MissingRCAIDs    string
 }
 
 // TicketDetailView holds full triage, evidence, and HITL audit state.

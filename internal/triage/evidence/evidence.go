@@ -48,7 +48,15 @@ func (s *Store) Add(query, timeRange string, status Status, rawRows []map[string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	id := fmt.Sprintf("E%d", len(s.order)+1)
+	n := len(s.order) + 1
+	id := fmt.Sprintf("E%d", n)
+	for {
+		if _, exists := s.items[id]; !exists {
+			break
+		}
+		n++
+		id = fmt.Sprintf("E%d", n)
+	}
 	summaryBytes, _ := json.Marshal(rawRows)
 	if len(rawRows) > 5 {
 		summaryBytes, _ = json.Marshal(rawRows[:5])
@@ -65,6 +73,33 @@ func (s *Store) Add(query, timeRange string, status Status, rawRows []map[string
 	}
 	s.items[id] = item
 	s.order = append(s.order, id)
+	return item
+}
+
+// AddExisting restores a previously persisted evidence record into the store while preserving its ID.
+func (s *Store) AddExisting(id, query, timeRange string, status Status, rowCount int, summaryJSON string, rawRows []map[string]any) *Item {
+	if id == "" {
+		return s.Add(query, timeRange, status, rawRows)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if rowCount == 0 && len(rawRows) > 0 {
+		rowCount = len(rawRows)
+	}
+	item := &Item{
+		ID:          id,
+		Query:       query,
+		TimeRange:   timeRange,
+		Status:      status,
+		RowCount:    rowCount,
+		SummaryJSON: summaryJSON,
+		RawRows:     rawRows,
+	}
+	if _, exists := s.items[id]; !exists {
+		s.order = append(s.order, id)
+	}
+	s.items[id] = item
 	return item
 }
 
