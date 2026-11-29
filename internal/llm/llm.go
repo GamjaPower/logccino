@@ -74,6 +74,24 @@ type Client interface {
 	GetModel() string
 }
 
+type reasoningEffortCtxKey struct{}
+
+// WithHighReasoning requests high reasoning effort from reasoning-capable models for deep deliberation.
+func WithHighReasoning(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, reasoningEffortCtxKey{}, true)
+}
+
+func isHighReasoning(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(reasoningEffortCtxKey{}).(bool)
+	return v
+}
+
 // ----------------------------------------------------------------------------
 // OpenAIClient Implementation
 // ----------------------------------------------------------------------------
@@ -95,7 +113,7 @@ func NewOpenAIClient(apiKey, baseURL, defaultModel, httpsProxy string) (*OpenAIC
 	if httpsProxy != "" {
 		if proxyURL, err := url.Parse(httpsProxy); err == nil {
 			tr := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
-			httpClient := &http.Client{Transport: tr, Timeout: 60 * time.Second}
+			httpClient := &http.Client{Transport: tr, Timeout: 180 * time.Second}
 			opts = append(opts, option.WithHTTPClient(httpClient))
 		}
 	}
@@ -187,8 +205,17 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []Message, tools []Too
 		Model:    openai.ChatModel(c.defaultModel),
 		Messages: chatMsgs,
 	}
-	if strings.HasPrefix(c.defaultModel, "o1") || strings.HasPrefix(c.defaultModel, "o3") {
-		params.ReasoningEffort = shared.ReasoningEffortLow
+	lowerModel := strings.ToLower(strings.TrimSpace(c.defaultModel))
+	isReasoningModel := strings.HasPrefix(lowerModel, "o1") ||
+		strings.HasPrefix(lowerModel, "o3") ||
+		strings.HasPrefix(lowerModel, "o4") ||
+		strings.HasPrefix(lowerModel, "gpt-5")
+	if isReasoningModel {
+		if isHighReasoning(ctx) {
+			params.ReasoningEffort = shared.ReasoningEffortHigh
+		} else if strings.HasPrefix(lowerModel, "o1") || strings.HasPrefix(lowerModel, "o3") {
+			params.ReasoningEffort = shared.ReasoningEffortLow
+		}
 	}
 
 	if len(tools) > 0 {

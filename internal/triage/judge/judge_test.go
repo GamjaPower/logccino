@@ -167,3 +167,68 @@ func TestRunRCAForExistingTicketPreservesStatusAndAppendsEvidence(t *testing.T) 
 		t.Fatalf("expected persisted action_recommendations_json, got %q (err=%v)", actionJSON, err)
 	}
 }
+
+func TestRunActionAdvisorForTicketWithProgress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/services/search/parser"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"commands":[]}`))
+		case strings.Contains(r.URL.Path, "/services/search/v2/jobs/export"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"result":{"src_ip":"203.0.113.55","status":"403","uri":"/.env"}}` + "\n"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	spCli := splunk.NewClient(splunk.Config{BaseURL: srv.URL, Token: "tok", InsecureSkipVerify: true})
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	st, err := store.New(dbPath)
+	if err != nil {
+		t.Fatalf("store.New failed: %v", err)
+	}
+	defer st.Close()
+
+	res, err := st.DB().Exec(`
+		INSERT INTO tickets (alert_id, rule_id, rule_name, severity, entity_type, entity_value, status, verdict, confidence, agent_report, human_notes, approved_by)
+		VALUES ('ALERT-PROG-1', 'DET-WEB-0007', 'Web Probe', 'high', 'src_ip', '203.0.113.55', 'pending_review', 'true_positive', 0.90, '# Report', '', '')
+	`)
+	if err != nil {
+		t.Fatalf("insert ticket failed: %v", err)
+	}
+	tid64, _ := res.LastInsertId()
+	tid := int(tid64)
+
+	_, _ = st.DB().Exec(`
+		INSERT INTO evidence (ticket_id, evidence_id, spl_query, time_range, status, row_count, summary_json)
+		VALUES (?, 'E1', 'index=waf src_ip=203.0.113.55', '-1h ~ now', 'ok', 1, '[{"src_ip":"203.0.113.55"}]')
+	`, tid)
+
+	col := collector.New(spCli, "", "")
+	te := New(llm.NewMockClient(), spCli, col, st)
+
+	var events []advisor.ProgressEvent
+	plan, added, err := te.RunActionAdvisorForTicketWithProgress(context.Background(), tid, func(ev advisor.ProgressEvent) {
+		events = append(events, ev)
+	})
+	if err != nil {
+		t.Fatalf("RunActionAdvisorForTicketWithProgress failed: %v", err)
+	}
+	if plan == nil || plan.PrimaryAction != "block_ip" {
+		t.Fatalf("expected block_ip primary action, got %+v", plan)
+	}
+	if len(events) == 0 {
+		t.Fatalf("expected progress events emitted")
+	}
+	if added < 1 {
+		t.Fatalf("expected >=1 persisted fusion evidence item, got %d", added)
+	}
+
+	var status, verdict string
+	_ = st.DB().QueryRow(`SELECT status, verdict FROM tickets WHERE id = ?`, tid).Scan(&status, &verdict)
+	if status != "pending_review" || verdict != "true_positive" {
+		t.Fatalf("expected status & verdict preserved, got status=%s verdict=%s", status, verdict)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -35,6 +36,11 @@ type TriageEngine struct {
 }
 
 func New(cli llm.Client, splCli *splunk.Client, col *collector.Collector, st *store.Store) *TriageEngine {
+	adv := advisor.New(cli, st)
+	adv.SetSplunkClient(splCli)
+	if col != nil {
+		adv.SetPaths(col.RulesDir(), col.LookupsDir(), filepath.Join("data", "blocklist.csv"))
+	}
 	return &TriageEngine{
 		llmCli:       cli,
 		splunkCli:    splCli,
@@ -42,7 +48,7 @@ func New(cli llm.Client, splCli *splunk.Client, col *collector.Collector, st *st
 		store:        st,
 		rebuttal:     rebuttal.New(cli, ""),
 		rootCause:    rootcause.New(cli, splCli, st),
-		advisor:      advisor.New(cli, st),
+		advisor:      adv,
 		redactFields: []string{"user", "src_user", "email", "dest_host", "src_host", "host"},
 	}
 }
@@ -453,16 +459,23 @@ func (te *TriageEngine) RunRCAForTicket(ctx context.Context, ticketID int) (*roo
 // RunActionAdvisorForTicket generates or refreshes grounded executable HITL action recommendations
 // for any existing ticket without overwriting verdict, confidence, approved_by, human_notes, or status.
 func (te *TriageEngine) RunActionAdvisorForTicket(ctx context.Context, ticketID int) (*advisor.ActionPlan, error) {
+	plan, _, err := te.RunActionAdvisorForTicketWithProgress(ctx, ticketID, nil)
+	return plan, err
+}
+
+// RunActionAdvisorForTicketWithProgress executes the 6-stage FSD Precision Action Advisor
+// while streaming real-time progress events via progressFn and persisting any newly collected evidence.
+func (te *TriageEngine) RunActionAdvisorForTicketWithProgress(ctx context.Context, ticketID int, progressFn advisor.ProgressFunc) (*advisor.ActionPlan, int, error) {
 	if te == nil || te.store == nil || te.store.DB() == nil {
-		return nil, fmt.Errorf("triage store not initialized")
+		return nil, 0, fmt.Errorf("triage store not initialized")
 	}
 	if te.advisor == nil {
-		return nil, fmt.Errorf("action advisor not initialized")
+		return nil, 0, fmt.Errorf("action advisor not initialized")
 	}
 
 	row, est, existingIDs, err := te.hydrateTicketContext(ctx, ticketID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	var chain *rootcause.AttackChain
@@ -477,14 +490,14 @@ func (te *TriageEngine) RunActionAdvisorForTicket(ctx context.Context, ticketID 
 		Verdict:    row.Verdict,
 		Confidence: row.Confidence,
 	}
-	plan, err := te.advisor.Recommend(ctx, ticketID, row.AlertID, row.RuleID, row.RuleName, row.Severity, row.EntityType, row.EntityValue, verdictPayload, chain, est)
+	plan, err := te.advisor.RecommendDeep(ctx, ticketID, row.AlertID, row.RuleID, row.RuleName, row.Severity, row.EntityType, row.EntityValue, verdictPayload, chain, est, progressFn)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	planBytes, err := json.Marshal(plan)
 	if err != nil {
-		return nil, fmt.Errorf("marshal action plan: %w", err)
+		return nil, 0, fmt.Errorf("marshal action plan: %w", err)
 	}
 	updatedReport := upsertMarkdownSection(row.AgentReport, advisorSectionHeader, "", advisor.FormatMarkdown(plan))
 
@@ -493,11 +506,11 @@ func (te *TriageEngine) RunActionAdvisorForTicket(ctx context.Context, ticketID 
 		SET action_recommendations_json = ?, agent_report = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?
 	`, string(planBytes), updatedReport, ticketID); err != nil {
-		return nil, fmt.Errorf("persist action plan for ticket #%d: %w", ticketID, err)
+		return nil, 0, fmt.Errorf("persist action plan for ticket #%d: %w", ticketID, err)
 	}
 
-	te.persistNewEvidence(ticketID, est, existingIDs)
-	return plan, nil
+	added := te.persistNewEvidence(ticketID, est, existingIDs)
+	return plan, added, nil
 }
 
 func upsertMarkdownSection(existingReport, sectionHeader, nextSectionHeader, newSection string) string {

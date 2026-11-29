@@ -42,6 +42,20 @@ func New(cli *splunk.Client, rulesDir, lookupsDir string) *Collector {
 	}
 }
 
+func (c *Collector) RulesDir() string {
+	if c == nil {
+		return ""
+	}
+	return c.rulesDir
+}
+
+func (c *Collector) LookupsDir() string {
+	if c == nil {
+		return ""
+	}
+	return c.lookupsDir
+}
+
 func (c *Collector) Collect(ctx context.Context, est *evidence.Store, ruleID, entityType, entityValue string, alertData map[string]any) error {
 	// E1: 원본 알림 데이터
 	est.Add("original_alert", "now", evidence.StatusOk, []map[string]any{alertData})

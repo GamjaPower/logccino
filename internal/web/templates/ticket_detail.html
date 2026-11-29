@@ -221,23 +221,71 @@
       <div class="card-header">
         <div>
           <h2 class="card-title">AI 추천 실행 조치 (Recommended Actions)</h2>
-          <div class="card-subtitle">근거·공격 단계 기반 우선순위 대응 권고 및 사유</div>
+          <div class="card-subtitle">6단계 FSD 정밀 심의 · 능동 Splunk 추적 · 레드팀 검증 기반</div>
         </div>
-        <form method="POST" action="/tickets/{{$t.ID}}/recommend-actions" style="display:inline;" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='분석 중...';">
-          <button type="submit" class="btn btn-secondary btn-sm">{{if $d.ActionPlan}}추천 갱신{{else}}조치 추천 생성{{end}}</button>
+        <form method="POST" action="/tickets/{{$t.ID}}/recommend-actions" data-fsd-advisor-form data-ticket-id="{{$t.ID}}" style="display:inline;" onsubmit="return window.Logccino.runPrecisionAdvisor(event, this)">
+          <button type="submit" class="btn btn-secondary btn-sm">{{if $d.ActionPlan}}정밀 재분석{{else}}정밀 추천 생성{{end}}</button>
         </form>
       </div>
       <div class="card-body">
+        <!-- Live FSD Deliberation Telemetry HUD (hidden until analysis runs) -->
+        <div id="fsd-hud" class="fsd-hud" style="display:none;" aria-live="polite">
+          <div class="fsd-hud-head">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="status-dot warn" id="fsd-hud-dot"></span>
+              <strong id="fsd-hud-title" style="font-size:12.5px;">FSD 정밀 의사결정 엔진 가동 중...</strong>
+            </div>
+            <span id="fsd-hud-timer" class="mono text-muted" style="font-size:11.5px;">0.0s</span>
+          </div>
+          <div class="fsd-progress-track">
+            <div id="fsd-hud-bar" class="fsd-progress-fill" style="width:8%;"></div>
+          </div>
+          <div class="fsd-stage-list" id="fsd-stage-list">
+            <div class="fsd-stage-pill" data-fsd-stage="1">1. 컨텍스트 융합</div>
+            <div class="fsd-stage-pill" data-fsd-stage="2">2. 능동 Splunk 조사</div>
+            <div class="fsd-stage-pill" data-fsd-stage="3">3. 7대 궤적 시뮬레이션</div>
+            <div class="fsd-stage-pill" data-fsd-stage="4">4. 적대적 레드팀 검증</div>
+            <div class="fsd-stage-pill" data-fsd-stage="5">5. 최종 합의 판정</div>
+            <div class="fsd-stage-pill" data-fsd-stage="6">6. 결정적 가드레일</div>
+          </div>
+          <div id="fsd-log-feed" class="fsd-log-feed"></div>
+        </div>
+
         {{if $d.ActionPlan}}
         {{$ap := $d.ActionPlan}}
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-          {{if $ap.Verified}}
-          <span class="pill pill-success"><span class="pill-dot"></span>근거 검증 완료</span>
-          {{else}}
-          <span class="pill pill-warning"><span class="pill-dot"></span>검증 경고 {{len $ap.VerificationWarnings}}건</span>
-          {{end}}
-          <span class="mono text-muted" style="font-size:11.5px;">총 {{len $ap.Recommendations}}개 권고</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            {{if $ap.DecisionReadiness}}
+            <span class="pill {{readinessClass $ap.DecisionReadiness}}"><span class="pill-dot"></span>{{readinessLabel $ap.DecisionReadiness}}</span>
+            {{end}}
+            {{if $ap.Verified}}
+            <span class="pill pill-success"><span class="pill-dot"></span>근거 검증 완료</span>
+            {{else}}
+            <span class="pill pill-warning"><span class="pill-dot"></span>검증 경고 {{len $ap.VerificationWarnings}}건</span>
+            {{end}}
+            {{if and $ap.Situation $ap.Situation.ThreatLevel}}
+            <span class="pill {{sevClass $ap.Situation.ThreatLevel}}">{{upper $ap.Situation.ThreatLevel}}</span>
+            {{end}}
+          </div>
+          <span class="mono text-muted" style="font-size:11.5px;">
+            {{if $ap.Deliberation}}Splunk {{$ap.Deliberation.SearchesRun}}회 · Lookup {{$ap.Deliberation.LookupsRun}}회{{else}}총 {{len $ap.Recommendations}}개 권고{{end}}
+          </span>
         </div>
+
+        {{if $ap.Situation}}
+        <div class="fsd-situation-box">
+          <div class="fsd-situation-head">상황 인식 (Perception &amp; Situation)</div>
+          {{if $ap.Situation.IncidentSummary}}<div><strong>사건 요약:</strong> {{$ap.Situation.IncidentSummary}}</div>{{end}}
+          {{if $ap.Situation.AttackProgression}}<div><strong>공격 진행:</strong> {{$ap.Situation.AttackProgression}}</div>{{end}}
+          {{if $ap.Situation.AssetImpactProfile}}<div><strong>자산·영향도:</strong> {{$ap.Situation.AssetImpactProfile}}</div>{{end}}
+          {{if $ap.Situation.HistoricalPrecedent}}<div><strong>과거 이력/정책:</strong> {{$ap.Situation.HistoricalPrecedent}}</div>{{end}}
+          {{if $ap.Situation.UncertaintyGaps}}
+          <div class="fsd-uncertainty-note">
+            <strong>미확인 불확실성:</strong> {{join $ap.Situation.UncertaintyGaps "; "}}
+          </div>
+          {{end}}
+        </div>
+        {{end}}
 
         {{if $ap.OverallStrategy}}
         <div class="rec-strategy-box">{{$ap.OverallStrategy}}</div>
@@ -258,9 +306,12 @@
           {{range $ap.Recommendations}}
           <div class="rec-action-card {{if eq .Rank 1}}is-primary{{end}}">
             <div class="rec-action-head">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                 <span class="pill {{if eq .Rank 1}}pill-critical{{else}}pill-neutral{{end}}">{{.Rank}}순위{{if eq .Rank 1}} 추천{{end}}</span>
                 <span class="pill {{sevClass .Priority}}">{{upper .Priority}}</span>
+                {{if .BlastRadius}}
+                <span class="pill {{blastClass .BlastRadius}}">{{blastLabel .BlastRadius}}</span>
+                {{end}}
               </div>
               <span class="mono text-muted" style="font-size:11.5px;">신뢰도 {{pct .Confidence}}%</span>
             </div>
@@ -276,20 +327,108 @@
               {{if .RiskNote}}<div><strong>주의사항:</strong> {{.RiskNote}}</div>{{end}}
             </div>
             {{end}}
+            {{if or .BlastRadiusDetail .CounterfactualIfIgnored .PreExecutionChecks .RollbackPlan}}
+            <details class="fsd-details-panel" {{if eq .Rank 1}}open{{end}}>
+              <summary>정밀 영향 분석 · 사전 체크리스트 · 롤백 계획</summary>
+              <div class="fsd-details-body">
+                {{if .BlastRadiusDetail}}<div><strong>폭발 반경 상세:</strong> {{.BlastRadiusDetail}}</div>{{end}}
+                {{if .CounterfactualIfIgnored}}<div><strong>미조치 시 예상 결과:</strong> {{.CounterfactualIfIgnored}}</div>{{end}}
+                {{if .PreExecutionChecks}}
+                <div>
+                  <strong>실행 전 필수 체크리스트:</strong>
+                  <ul class="fsd-checklist">
+                    {{range .PreExecutionChecks}}<li>{{.}}</li>{{end}}
+                  </ul>
+                </div>
+                {{end}}
+                {{if .RollbackPlan}}<div><strong>롤백/원복 계획:</strong> {{.RollbackPlan}}</div>{{end}}
+              </div>
+            </details>
+            {{end}}
             <button type="button" class="btn btn-secondary btn-sm" style="width:100%;"
               data-rec-action="{{.Action}}"
               data-rec-label="{{actionLabel .Action}}"
+              data-rec-target="{{.Target}}"
               data-rec-note="[AI {{.Rank}}순위 추천 사유] {{.Rationale}}"
               onclick="window.Logccino.selectRecommendedAction(this)">이 조치 선택</button>
           </div>
           {{end}}
         </div>
+
+        {{if $ap.ActionMatrix}}
+        <details class="fsd-details-panel" style="margin-top:12px;">
+          <summary>7대 실행 조치 궤적 비교 매트릭스 ({{len $ap.ActionMatrix}}개 평가)</summary>
+          <div class="fsd-details-body">
+            {{range $ap.ActionMatrix}}
+            <div class="fsd-matrix-row">
+              <div class="fsd-matrix-head">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong style="font-size:12px;">{{actionLabel .Action}}</strong>
+                  <span class="pill {{matrixVerdictClass .Verdict}}">{{matrixVerdictLabel .Verdict}}</span>
+                </div>
+                <span class="mono text-muted" style="font-size:11.5px;">{{.Score}}/100</span>
+              </div>
+              <div class="fsd-score-track"><div class="fsd-score-fill" style="width:{{.Score}}%;"></div></div>
+              <div style="font-size:11.5px;color:var(--text-secondary);">{{.Reason}}</div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:3px;">
+                {{if .Target}}<span class="tag" style="font-size:10.5px;">대상: {{.Target}}</span>{{end}}
+                {{if .BlastRadius}}<span class="pill {{blastClass .BlastRadius}}" style="font-size:10px;">{{blastLabel .BlastRadius}}</span>{{end}}
+                {{range .EvidenceIDs}}<span class="cite-chip" style="font-size:10.5px;">{{.}}</span>{{end}}
+              </div>
+            </div>
+            {{end}}
+          </div>
+        </details>
+        {{end}}
+
+        {{if $ap.Deliberation}}
+        <details class="fsd-details-panel" style="margin-top:8px;">
+          <summary>적대적 레드팀 검증 및 능동 조사 로그 ({{$ap.Deliberation.Mode}} · {{$ap.Deliberation.DurationMs}}ms)</summary>
+          <div class="fsd-details-body">
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px;">
+              Splunk 능동 검색 <strong>{{$ap.Deliberation.SearchesRun}}회</strong> ·
+              컨텍스트 조회 <strong>{{$ap.Deliberation.LookupsRun}}회</strong> ·
+              레드팀 합의도 <strong class="mono">{{pct $ap.Deliberation.CriticAgreementScore}}%</strong>
+            </div>
+            {{if $ap.Deliberation.CriticChallenges}}
+            <div style="margin-bottom:8px;">
+              <strong style="font-size:11.5px;">레드팀 반론 및 합의 판정 결과:</strong>
+              {{range $ap.Deliberation.CriticChallenges}}
+              <div class="fsd-critic-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+                  <span class="pill {{sevClass .Severity}}">{{criticAxisLabel .Axis}} · {{upper .Severity}}</span>
+                  <span class="pill {{if .Adopted}}pill-success{{else}}pill-neutral{{end}}">{{if .Adopted}}계획 반영됨{{else}}근거 기각/참고{{end}}</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--text-primary);"><strong>반론:</strong> {{.Challenge}}</div>
+                {{if .Resolution}}<div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;"><strong>판정:</strong> {{.Resolution}}</div>{{end}}
+              </div>
+              {{end}}
+            </div>
+            {{end}}
+            {{if $ap.Deliberation.Steps}}
+            <div>
+              <strong style="font-size:11.5px;">수행된 능동 조사 스텝:</strong>
+              <ul class="fsd-step-trace">
+                {{range $ap.Deliberation.Steps}}
+                <li>
+                  <span class="mono">[#{{.Step}} {{.Tool}}]</span>
+                  {{if .EvidenceID}}<span class="cite-chip">{{.EvidenceID}}</span>{{end}}
+                  <span class="pill {{statusClass .Status}}" style="font-size:10px;">{{.Status}} ({{.RowCount}})</span>
+                  <div style="color:var(--text-secondary);font-size:11px;margin-top:2px;">{{if .Purpose}}{{.Purpose}} — {{end}}<span class="mono">{{.Query}}</span></div>
+                </li>
+                {{end}}
+              </ul>
+            </div>
+            {{end}}
+          </div>
+        </details>
+        {{end}}
         {{else}}
         <div class="text-secondary" style="font-size:12.5px;margin-bottom:10px;">
-          아직 이 티켓에 대한 실행 조치 추천이 생성되지 않았습니다. 아래 버튼을 누르면 기존 판정/상태를 바꾸지 않고 최적의 실행 조치와 정확한 사유를 생성합니다.
+          아직 이 티켓에 대한 정밀 실행 조치 추천이 생성되지 않았습니다. 아래 버튼을 누르면 6단계 FSD 심의 파이프라인이 Splunk·정책·이력을 실시간 교차 검증하여 최적의 실행 조치와 사유를 도출합니다.
         </div>
-        <form method="POST" action="/tickets/{{$t.ID}}/recommend-actions" onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='실행 조치 분석 중...';">
-          <button type="submit" class="btn btn-primary btn-sm" style="width:100%;">AI 실행 조치 추천 생성</button>
+        <form method="POST" action="/tickets/{{$t.ID}}/recommend-actions" data-fsd-advisor-form data-ticket-id="{{$t.ID}}" onsubmit="return window.Logccino.runPrecisionAdvisor(event, this)">
+          <button type="submit" class="btn btn-primary btn-sm" style="width:100%;">AI 정밀 실행 조치 추천 생성</button>
         </form>
         {{end}}
       </div>
@@ -315,6 +454,12 @@
               <option value="escalate" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "escalate")}}selected{{end}}>상위 침해대응(CERT) 에스컬레이션</option>
               <option value="dismiss_fp" {{if and $d.ActionPlan (eq $d.ActionPlan.PrimaryAction "dismiss_fp")}}selected{{end}}>오탐(False Positive) 종결 처리</option>
             </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="action-target">조치 대상 (Target)</label>
+            <input id="action-target" name="target" type="text" class="form-control mono"
+              value="{{if and $d.ActionPlan (gt (len $d.ActionPlan.Recommendations) 0)}}{{(index $d.ActionPlan.Recommendations 0).Target}}{{else}}{{$t.EntityValue}}{{end}}"
+              placeholder="IP, 도메인, 호스트명, 사용자 또는 규칙 ID">
           </div>
           <div class="form-group">
             <label class="form-label" for="analyst-notes">분석가 검토 의견 (선택)</label>

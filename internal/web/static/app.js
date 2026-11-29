@@ -451,15 +451,167 @@
     }
   }
 
+  async function runPrecisionAdvisor(evt, form) {
+    if (!form || !window.fetch || !window.ReadableStream) {
+      return true;
+    }
+    if (evt) evt.preventDefault();
+    const ticketId = form.getAttribute("data-ticket-id");
+    if (!ticketId) {
+      form.submit();
+      return false;
+    }
+
+    const allBtns = Array.from(document.querySelectorAll("[data-fsd-advisor-form] button[type='submit']"));
+    const origTexts = allBtns.map(function (b) { return b.textContent; });
+    allBtns.forEach(function (b) {
+      b.disabled = true;
+      b.textContent = "정밀 분석 중...";
+    });
+
+    const hud = document.getElementById("fsd-hud");
+    const hudBar = document.getElementById("fsd-hud-bar");
+    const hudTitle = document.getElementById("fsd-hud-title");
+    const hudDot = document.getElementById("fsd-hud-dot");
+    const hudTimer = document.getElementById("fsd-hud-timer");
+    const logFeed = document.getElementById("fsd-log-feed");
+    const stagePills = Array.from(document.querySelectorAll("[data-fsd-stage]"));
+
+    if (hud) hud.style.display = "block";
+    if (logFeed) logFeed.textContent = "";
+    if (hudBar) hudBar.style.width = "8%";
+    if (hudDot) hudDot.className = "status-dot warn";
+    stagePills.forEach(function (p) { p.classList.remove("active", "done"); });
+
+    const startedAt = Date.now();
+    const timerHandle = setInterval(function () {
+      if (hudTimer) {
+        hudTimer.textContent = ((Date.now() - startedAt) / 1000).toFixed(1) + "s";
+      }
+    }, 200);
+
+    function appendLog(ev) {
+      if (!logFeed || !ev) return;
+      const line = document.createElement("div");
+      line.className = "fsd-log-line";
+      const badge = document.createElement("span");
+      badge.className = "mono";
+      badge.style.fontWeight = "700";
+      badge.textContent = "[" + (ev.stage || "?") + "/" + (ev.total_stages || 6) + "] ";
+      const txt = document.createElement("span");
+      txt.textContent = (ev.title || "") + (ev.detail ? " — " + ev.detail : "");
+      line.appendChild(badge);
+      line.appendChild(txt);
+      logFeed.appendChild(line);
+      logFeed.scrollTop = logFeed.scrollHeight;
+    }
+
+    function updateStageUI(ev) {
+      if (!ev) return;
+      const st = Number(ev.stage) || 1;
+      const tot = Number(ev.total_stages) || 6;
+      const pct = ev.status === "done" ? 100 : Math.min(95, Math.max(10, Math.round((st / tot) * 90)));
+      if (hudBar) hudBar.style.width = pct + "%";
+      if (hudTitle && ev.title) hudTitle.textContent = ev.title;
+      stagePills.forEach(function (p) {
+        const ps = Number(p.getAttribute("data-fsd-stage"));
+        p.classList.remove("active", "done");
+        if (ps < st || (ps === st && ev.status === "done")) {
+          p.classList.add("done");
+        } else if (ps === st) {
+          p.classList.add("active");
+        }
+      });
+      appendLog(ev);
+    }
+
+    try {
+      const resp = await fetch("/api/tickets/" + encodeURIComponent(ticketId) + "/recommend-actions/stream", {
+        method: "POST",
+        headers: { "Accept": "text/event-stream" }
+      });
+      if (!resp.ok || !resp.body) {
+        throw new Error("HTTP " + resp.status);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let streamError = null;
+      let finished = false;
+
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+
+        let idx;
+        while ((idx = buffer.indexOf("\n\n")) !== -1) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          let eventName = "message";
+          const dataLines = [];
+          frame.split(/\r?\n/).forEach(function (rawLine) {
+            if (rawLine.startsWith("event:")) {
+              eventName = rawLine.slice(6).trim();
+            } else if (rawLine.startsWith("data:")) {
+              dataLines.push(rawLine.slice(5).trim());
+            }
+          });
+          if (!dataLines.length) continue;
+          let payload = null;
+          try {
+            payload = JSON.parse(dataLines.join("\n"));
+          } catch (e) {
+            continue;
+          }
+          if (eventName === "progress") {
+            updateStageUI(payload);
+          } else if (eventName === "error") {
+            streamError = (payload && payload.error) ? payload.error : "Precision advisor stream error";
+          } else if (eventName === "done") {
+            finished = true;
+            if (hudDot) hudDot.className = "status-dot ok";
+            if (hudBar) hudBar.style.width = "100%";
+            toast("success", "정밀 실행 조치 분석 완료", "새로운 증거 " + (payload.evidence_added || 0) + "건 반영 · 화면을 갱신합니다.");
+            setTimeout(function () { window.location.reload(); }, 650);
+          }
+        }
+      }
+
+      if (streamError) {
+        throw new Error(streamError);
+      }
+      if (!finished) {
+        window.location.reload();
+      }
+    } catch (err) {
+      if (hudDot) hudDot.className = "status-dot err";
+      toast("error", "정밀 실행 조치 분석 오류", err.message || String(err));
+      allBtns.forEach(function (b, i) {
+        b.disabled = false;
+        b.textContent = origTexts[i] || "정밀 재분석";
+      });
+    } finally {
+      clearInterval(timerHandle);
+    }
+    return false;
+  }
+
   function selectRecommendedAction(btn) {
     if (!btn) return;
     const action = btn.getAttribute("data-rec-action") || "";
     const label = btn.getAttribute("data-rec-label") || action;
+    const target = btn.getAttribute("data-rec-target") || "";
     const note = btn.getAttribute("data-rec-note") || "";
     const sel = document.getElementById("action-select");
     if (sel && action) {
       sel.value = action;
       sel.focus();
+    }
+    const targetEl = document.getElementById("action-target");
+    if (targetEl && target) {
+      targetEl.value = target;
     }
     const notesEl = document.getElementById("analyst-notes");
     if (notesEl && note) {
@@ -468,7 +620,7 @@
         notesEl.setAttribute("data-autofilled", "true");
       }
     }
-    toast("info", "추천 조치 선택됨", label + " — 검토 후 '조치 승인 및 티켓 종결'을 눌러 확정하세요.");
+    toast("info", "추천 조치 선택됨", label + (target ? " (대상: " + target + ")" : "") + " — 검토 후 '조치 승인 및 티켓 종결'을 눌러 확정하세요.");
   }
 
   window.Logccino = {
@@ -476,6 +628,7 @@
     runDailyPipeline: runDailyPipeline,
     runQuickDLPScan: runQuickDLPScan,
     runBatchRCA: runBatchRCA,
+    runPrecisionAdvisor: runPrecisionAdvisor,
     selectRecommendedAction: selectRecommendedAction,
     syncDACGit: syncDACGit
   };

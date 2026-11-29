@@ -116,14 +116,14 @@ Never fabricate indicators, evidence IDs, or negative claims when evidence statu
 		{
 			Name:              "response-action-advisor",
 			Role:              "Incident Response Action Advisor",
-			Description:       "탐지 증거, 근본 원인 및 공격 진행 단계를 종합하여 7가지 실행 조치(소명·IP/도메인 차단·단말 격리·튜닝·에스컬레이션·오탐종결) 중 최적 조치와 정확한 사유를 추천",
+			Description:       "6단계 FSD 정밀 의사결정 파이프라인(컨텍스트 융합·능동 Splunk 조사·7대 조치 궤적 시뮬레이션·적대적 레드팀 검증·최종 합의·결정적 가드레일)으로 실행 조치와 사유를 추천",
 			Model:             "",
 			AllowedSkills:     "*",
 			AllowedMCPServers: "*",
-			MaxSteps:          2,
+			MaxSteps:          8,
 			Enabled:           true,
 			SystemPrompt: `You are an Incident Response Action Advisor inside Logccino SOC.
-Recommend concrete HITL containment/remediation actions grounded strictly in verified evidence IDs, root cause, and current attack stage, and explain accurately why each action is recommended.`,
+Recommend concrete HITL containment/remediation actions grounded strictly in verified evidence IDs, root cause, and current attack stage, simulate all 7 action blast radii, and explain accurately why each action is recommended.`,
 		},
 	}
 

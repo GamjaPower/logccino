@@ -43,24 +43,31 @@ var pageNames = []string{
 // NewRenderer parses layout.html paired with each page template from TemplateFS.
 func NewRenderer() (*Renderer, error) {
 	funcMap := template.FuncMap{
-		"renderMarkdown":   RenderMarkdown,
-		"sevClass":         sevClass,
-		"verdictClass":     verdictClass,
-		"verdictLabel":     verdictLabel,
-		"statusClass":      statusClass,
-		"statusLabel":      statusLabel,
-		"pct":              pct,
-		"shortID":          shortID,
-		"formatTime":       formatTime,
-		"join":             strings.Join,
-		"add":              func(a, b int) int { return a + b },
-		"sub":              func(a, b int) int { return a - b },
-		"percent":          percent,
-		"upper":            strings.ToUpper,
-		"prettyJSON":       prettyJSON,
-		"chainStatusClass": chainStatusClass,
-		"chainStatusLabel": chainStatusLabel,
-		"actionLabel":      advisor.ActionLabel,
+		"renderMarkdown":     RenderMarkdown,
+		"sevClass":           sevClass,
+		"verdictClass":       verdictClass,
+		"verdictLabel":       verdictLabel,
+		"statusClass":        statusClass,
+		"statusLabel":        statusLabel,
+		"pct":                pct,
+		"shortID":            shortID,
+		"formatTime":         formatTime,
+		"join":               strings.Join,
+		"add":                func(a, b int) int { return a + b },
+		"sub":                func(a, b int) int { return a - b },
+		"percent":            percent,
+		"upper":              strings.ToUpper,
+		"prettyJSON":         prettyJSON,
+		"chainStatusClass":   chainStatusClass,
+		"chainStatusLabel":   chainStatusLabel,
+		"actionLabel":        advisor.ActionLabel,
+		"readinessClass":     readinessClass,
+		"readinessLabel":     readinessLabel,
+		"blastClass":         blastClass,
+		"blastLabel":         blastLabel,
+		"matrixVerdictClass": matrixVerdictClass,
+		"matrixVerdictLabel": matrixVerdictLabel,
+		"criticAxisLabel":    criticAxisLabel,
 	}
 
 	templates := make(map[string]*template.Template, len(pageNames))
@@ -337,6 +344,106 @@ func chainStatusLabel(s string) string {
 		if s == "" {
 			return "Unknown"
 		}
+		return s
+	}
+}
+
+func readinessClass(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "ready_high_confidence":
+		return "pill-success"
+	case "analyst_verify_required":
+		return "pill-warning"
+	case "hold_insufficient_evidence":
+		return "pill-critical"
+	default:
+		return "pill-neutral"
+	}
+}
+
+func readinessLabel(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "ready_high_confidence":
+		return "즉시 실행 준비 완료"
+	case "analyst_verify_required":
+		return "분석가 확인 필요"
+	case "hold_insufficient_evidence":
+		return "증거 부족·보류 권고"
+	default:
+		if s == "" {
+			return "분석 완료"
+		}
+		return s
+	}
+}
+
+func blastClass(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "high":
+		return "pill-critical"
+	case "medium":
+		return "pill-warning"
+	case "low":
+		return "pill-success"
+	default:
+		return "pill-neutral"
+	}
+}
+
+func blastLabel(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "high":
+		return "폭발반경 높음"
+	case "medium":
+		return "폭발반경 중간"
+	case "low":
+		return "폭발반경 낮음"
+	default:
+		return "영향도 보통"
+	}
+}
+
+func matrixVerdictClass(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "recommended":
+		return "pill-success"
+	case "conditional":
+		return "pill-warning"
+	case "rejected":
+		return "pill-neutral"
+	default:
+		return "pill-neutral"
+	}
+}
+
+func matrixVerdictLabel(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "recommended":
+		return "권고"
+	case "conditional":
+		return "조건부"
+	case "rejected":
+		return "기각"
+	default:
+		return s
+	}
+}
+
+func criticAxisLabel(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "under_reaction":
+		return "과소 대응"
+	case "over_reaction":
+		return "과잉 대응"
+	case "blast_radius":
+		return "폭발 반경"
+	case "target_accuracy":
+		return "대상 정확도"
+	case "evidence_gap":
+		return "근거 공백"
+	case "policy_conflict":
+		return "정책 모순"
+	default:
 		return s
 	}
 }

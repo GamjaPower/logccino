@@ -214,6 +214,9 @@ func main() {
 	tEngine.SetRootCauseAgent(rcAgent)
 
 	advAgent := advisor.New(judgeCli, st)
+	advAgent.SetSplunkClient(spClient)
+	advAgent.SetPaths(activeRulesPath, filepath.Join("splunk", "apps", "siem_agent", "lookups"), filepath.Join("data", "blocklist.csv"))
+	advAgent.SetCriticClient(llmCli.WithModel(rebModel))
 	advAgent.SetRedactFields(cfg.LLMRedactFields)
 	tEngine.SetActionAdvisor(advAgent)
 
@@ -455,6 +458,7 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("GET /api/tickets", s.handleTicketsAPI)
 	s.mux.HandleFunc("POST /api/tickets/{id}/rca", s.handleTicketRCAAPI)
 	s.mux.HandleFunc("POST /api/tickets/{id}/recommend-actions", s.handleTicketRecommendActionsAPI)
+	s.mux.HandleFunc("POST /api/tickets/{id}/recommend-actions/stream", s.handleTicketRecommendActionsStream)
 	s.mux.HandleFunc("POST /api/tickets/rca/backfill", s.handleTicketsRCABackfillAPI)
 	s.mux.HandleFunc("GET /api/metrics", s.handleMetricsAPI)
 	s.mux.HandleFunc("GET /api/llm/calls", s.handleLLMCallsAPI)
@@ -1069,9 +1073,13 @@ func (s *Server) handleApproveAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target := "approved_entity"
-	if entityValue != "" {
-		target = entityValue
+	target := strings.TrimSpace(r.FormValue("target"))
+	if target == "" {
+		if entityValue != "" {
+			target = entityValue
+		} else {
+			target = "approved_entity"
+		}
 	}
 
 	actor := auth.UsernameFromContext(r.Context())
@@ -1265,7 +1273,7 @@ func (s *Server) handleTicketRecommendActions(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	tCtx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	if _, err := s.triageEngine.RunActionAdvisorForTicket(tCtx, id); err != nil {
 		http.Error(w, fmt.Sprintf("Action advisor error: %v", err), http.StatusInternalServerError)
@@ -1289,7 +1297,7 @@ func (s *Server) handleTicketRecommendActionsAPI(w http.ResponseWriter, r *http.
 		return
 	}
 
-	tCtx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	tCtx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	plan, err := s.triageEngine.RunActionAdvisorForTicket(tCtx, id)
 	if err != nil {
@@ -1300,6 +1308,59 @@ func (s *Server) handleTicketRecommendActionsAPI(w http.ResponseWriter, r *http.
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ticket_id":   id,
 		"action_plan": plan,
+	})
+}
+
+func (s *Server) handleTicketRecommendActionsStream(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid ticket id"})
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	var sseMu sync.Mutex
+	writeSSE := func(eventName string, payload any) {
+		b, mErr := json.Marshal(payload)
+		if mErr != nil {
+			return
+		}
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		if r.Context().Err() != nil {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventName, string(b))
+		flusher.Flush()
+	}
+
+	tCtx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
+	defer cancel()
+
+	plan, added, runErr := s.triageEngine.RunActionAdvisorForTicketWithProgress(tCtx, id, func(ev advisor.ProgressEvent) {
+		writeSSE("progress", ev)
+	})
+	if runErr != nil {
+		writeSSE("error", map[string]any{"error": runErr.Error()})
+		return
+	}
+	writeSSE("done", map[string]any{
+		"ticket_id":      id,
+		"evidence_added": added,
+		"action_plan":    plan,
 	})
 }
 
