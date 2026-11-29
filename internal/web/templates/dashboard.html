@@ -124,7 +124,7 @@
     <div class="card-header">
       <div>
         <h2 class="card-title">일일 정보유출 탐지 파이프라인 (Daily DLP Pipeline)</h2>
-        <div class="card-subtitle">매일 {{$d.ScheduleTime}} ({{$d.Timezone}}) 자동 스케줄 · 비인가 업로드 및 대용량 유출 감시</div>
+        <div class="card-subtitle">매일 {{$d.ScheduleTime}} ({{$d.Timezone}}) 자동 스케줄 · 100개 정보유출 유형 자동 적재 (test_exfiltration · test_dlp · test_network · test_security)</div>
       </div>
       <span class="pill {{if $d.ScheduleEnabled}}pill-success{{else}}pill-neutral{{end}}">
         <span class="pill-dot"></span>{{if $d.ScheduleEnabled}}Scheduled{{else}}Paused{{end}}

@@ -30,13 +30,16 @@ type LabelEntry struct {
 }
 
 type GenerationResult struct {
-	StartTime      time.Time `json:"start_time"`
-	Duration       string    `json:"duration"`
-	ScenarioEvents int       `json:"scenario_events"`
-	ExfilEvents    int       `json:"exfil_events"`
-	TotalEvents    int       `json:"total_events"`
-	IndexesUpdated []string  `json:"indexes_updated"`
-	Error          string    `json:"error,omitempty"`
+	StartTime      time.Time      `json:"start_time"`
+	Duration       string         `json:"duration"`
+	ScenarioEvents int            `json:"scenario_events"`
+	ExfilEvents    int            `json:"exfil_events"`
+	Exfil100Types  int            `json:"exfil_100_types"`
+	Exfil100Events int            `json:"exfil_100_events"`
+	CategoryCounts map[string]int `json:"category_counts,omitempty"`
+	TotalEvents    int            `json:"total_events"`
+	IndexesUpdated []string       `json:"indexes_updated"`
+	Error          string         `json:"error,omitempty"`
 }
 
 type datasetSpec struct {
@@ -102,9 +105,43 @@ func GenerateAll(ctx context.Context, cfg *config.Config) (*GenerationResult, er
 	}
 	res.ExfilEvents = exfilCount
 
-	res.TotalEvents = res.ScenarioEvents + res.ExfilEvents
+	// 3. Generate & ingest 100-type comprehensive Data Exfiltration catalog into test & detection indexes
+	exfil100Events, exfil100Labels, catCounts := BuildExfil100Events(time.Now())
+	ingested100, err100 := IngestGeneratedEvents(ctx, cli, exfil100Events, "all")
+	if err100 != nil {
+		log.Printf("[WARN] 100-type exfiltration data ingest warning: %v", err100)
+	}
+	writeExfil100Labels(exfil100Labels)
+	res.Exfil100Types = len(exfil100Labels)
+	res.Exfil100Events = ingested100
+	res.CategoryCounts = catCounts
+
+	res.TotalEvents = res.ScenarioEvents + res.ExfilEvents + res.Exfil100Events
 	res.Duration = time.Since(start).Round(time.Millisecond).String()
 	return res, nil
+}
+
+func writeExfil100Labels(labels []LabelEntry) {
+	if len(labels) == 0 {
+		return
+	}
+	_ = os.MkdirAll("testdata", 0755)
+	if f, err := os.OpenFile("testdata/exfil_100_labels.jsonl", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644); err == nil {
+		for _, l := range labels {
+			line, _ := json.Marshal(l)
+			_, _ = f.Write(line)
+			_, _ = f.WriteString("\n")
+		}
+		_ = f.Close()
+	}
+	if f, err := os.OpenFile("testdata/labels.jsonl", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+		for _, l := range labels {
+			line, _ := json.Marshal(l)
+			_, _ = f.Write(line)
+			_, _ = f.WriteString("\n")
+		}
+		_ = f.Close()
+	}
 }
 
 func generateScenarios(ctx context.Context, cfg *config.Config, cli *splunk.Client) (int, error) {

@@ -60,6 +60,7 @@ type Poller struct {
 	mu            sync.Mutex
 	lastIndexTime int64
 	inFlight      map[int]bool
+	sem           chan struct{}
 }
 
 func NewPoller(cli *splunk.Client, st *store.Store, engine *judge.TriageEngine) *Poller {
@@ -68,6 +69,7 @@ func NewPoller(cli *splunk.Client, st *store.Store, engine *judge.TriageEngine) 
 		store:        st,
 		triageEngine: engine,
 		inFlight:     make(map[int]bool),
+		sem:          make(chan struct{}, 4),
 	}
 }
 
@@ -148,6 +150,10 @@ func (p *Poller) PollOnce(ctx context.Context) (int, error) {
 			log.Printf("[Poller] Created/queued ticket #%d for alert %s (Rule: %s, Entity: %s)\n", ticketID, alertID, ruleID, entityValue)
 
 			go func(tID int, aID, rID, eType, eVal string, rData map[string]any) {
+				if p.sem != nil {
+					p.sem <- struct{}{}
+					defer func() { <-p.sem }()
+				}
 				defer func() {
 					p.mu.Lock()
 					delete(p.inFlight, tID)

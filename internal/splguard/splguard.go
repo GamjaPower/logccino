@@ -27,15 +27,19 @@ var ForbiddenCommands = map[string]bool{
 }
 
 var AllowedIndexes = map[string]bool{
-	"waf":        true,
-	"edr":        true,
-	"fw":         true,
-	"svc":        true,
-	"dlp":        true,
-	"proxy":      true,
-	"ids":        true,
-	"soc_alerts": true,
-	"_internal":  true,
+	"waf":               true,
+	"edr":               true,
+	"fw":                true,
+	"svc":               true,
+	"dlp":               true,
+	"proxy":             true,
+	"ids":               true,
+	"soc_alerts":        true,
+	"test_dlp":          true,
+	"test_network":      true,
+	"test_exfiltration": true,
+	"test_security":     true,
+	"_internal":         true,
 }
 
 type Guard struct {

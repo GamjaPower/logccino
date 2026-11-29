@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -72,7 +71,7 @@ func main() {
 	}
 
 	// 1. Ensure test indexes exist
-	testIndexes := []string{"test_dlp", "test_network", "test_exfiltration", "dlp", "proxy"}
+	testIndexes := []string{"test_dlp", "test_network", "test_exfiltration", "test_security", "dlp", "proxy", "edr", "fw"}
 	fmt.Println("==> [1/4] Ensuring Splunk indexes exist...")
 	for _, idx := range testIndexes {
 		if err := cli.CreateIndex(ctx, idx); err != nil {
@@ -156,36 +155,26 @@ func main() {
 		}
 	}
 
-	// 4. Ingest Enterprise DLP Policy Violation Events (Financial, Source Code, PII Leaks)
-	fmt.Println("\n==> [3/4] Ingesting Enterprise DLP policy violation events...")
-	dlpEvents := generateEnterpriseDLPEvents()
-
-	for _, idx := range []string{"test_dlp", "test_exfiltration", "dlp"} {
-		if *targetIdx != "all" && *targetIdx != idx {
-			continue
-		}
-		ingestedCount := 0
-		for _, ev := range dlpEvents {
-			b, _ := json.Marshal(ev)
-			if err := cli.IngestRaw(ctx, idx, "dlp:event", string(b)); err != nil {
-				log.Printf("    [ERROR] Ingest enterprise DLP failed for %s: %v", idx, err)
-			} else {
-				ingestedCount++
-			}
-		}
-		fmt.Printf("    [OK] Ingested %d enterprise DLP policy events into '%s'\n", ingestedCount, idx)
+	// 4. Ingest 100-Type Comprehensive Data Exfiltration Catalog
+	fmt.Println("\n==> [3/4] Ingesting 100-type Data Exfiltration Catalog (EXF-001 ~ EXF-100)...")
+	exfilEvents, exfilLabels, catCounts := datagen.BuildExfil100Events(time.Now())
+	ingested100, err100 := datagen.IngestGeneratedEvents(ctx, cli, exfilEvents, *targetIdx)
+	if err100 != nil {
+		log.Printf("    [ERROR] Ingest 100-type exfiltration catalog warning: %v", err100)
+	} else {
+		fmt.Printf("    [OK] Ingested %d events covering %d distinct exfiltration types across %d categories (filter=%s)\n",
+			ingested100, len(exfilLabels), len(catCounts), *targetIdx)
 	}
 
 	// 5. Verification queries
 	fmt.Println("\n==> [4/4] Verifying ingested data with Splunk search queries...")
 	time.Sleep(2 * time.Second) // allow indexing buffer commit
 
-	verifyIndexes := []string{"test_dlp", "test_network", "test_exfiltration"}
+	verifyIndexes := []string{"test_exfiltration", "test_dlp", "test_network", "test_security"}
 	for _, idx := range verifyIndexes {
 		spl := fmt.Sprintf("search index=%s | stats count by sourcetype", idx)
 		rows, err := cli.Export(ctx, spl, "-24h", "now", 50)
 		if err != nil {
-			// Try without time boundary
 			rows, _ = cli.Export(ctx, fmt.Sprintf("search index=%s | stats count by sourcetype", idx), "0", "now", 50)
 		}
 		fmt.Printf("\n--- Index: %s Summary ---\n", idx)
@@ -195,6 +184,14 @@ func main() {
 			for _, r := range rows {
 				fmt.Printf("    - Sourcetype: %-32v | Count: %v\n", r["sourcetype"], r["count"])
 			}
+		}
+	}
+
+	typeRows, _ := cli.Export(ctx, "search index=test_exfiltration | stats dc(exfil_type_id) as unique_types count by exfil_category", "-24h", "now", 50)
+	if len(typeRows) > 0 {
+		fmt.Println("\n--- 100-Type Exfiltration Coverage (index=test_exfiltration) ---")
+		for _, r := range typeRows {
+			fmt.Printf("    - Category: %-24v | UniqueTypes: %v | Events: %v\n", r["exfil_category"], r["unique_types"], r["count"])
 		}
 	}
 
@@ -294,74 +291,4 @@ func ingestFileInBatches(ctx context.Context, cli *splunk.Client, index, sourcet
 	}
 
 	return total, nil
-}
-
-func generateEnterpriseDLPEvents() []map[string]any {
-	now := time.Now().Unix()
-	return []map[string]any{
-		{
-			"event_id":           "DLP-EXFIL-001",
-			"timestamp":          now - 120,
-			"_time":              now - 120,
-			"user":               "jdoe@corp.internal",
-			"host":               "corp-win-finance-02",
-			"file_name":          "FY2026_Q3_Financial_Forecast_Confidential.xlsx",
-			"file_hash":          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-			"bytes_out":          15420310,
-			"channel":            "web_upload",
-			"destination_domain": "anonfiles-mirror.net",
-			"action":             "block",
-			"policy_name":        "FIN_CONFIDENTIAL_UPLOAD",
-			"severity":           "critical",
-			"description":        "Attempted upload of internal quarterly financial projections to public file host",
-		},
-		{
-			"event_id":           "DLP-EXFIL-002",
-			"timestamp":          now - 95,
-			"_time":              now - 95,
-			"user":               "asmith@corp.internal",
-			"host":               "corp-mac-eng-09",
-			"file_name":          "backend_source_code_master.zip",
-			"file_hash":          "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-			"bytes_out":          48291040,
-			"channel":            "cloud_sync",
-			"destination_domain": "personal-dropbox-upload.com",
-			"action":             "alert",
-			"policy_name":        "SRC_CODE_EXFILTRATION",
-			"severity":           "high",
-			"description":        "Large archive of internal source code synced to personal cloud storage",
-		},
-		{
-			"event_id":           "DLP-EXFIL-003",
-			"timestamp":          now - 60,
-			"_time":              now - 60,
-			"user":               "mrodriguez@corp.internal",
-			"host":               "corp-win-hr-05",
-			"file_name":          "customer_pii_credit_cards_2026.csv",
-			"file_hash":          "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
-			"bytes_out":          8940220,
-			"channel":            "usb",
-			"destination_domain": "removable_disk:E",
-			"action":             "alert",
-			"policy_name":        "PII_DATA_LOSS_PREVENTION",
-			"severity":           "critical",
-			"description":        "Customer PII and financial records copied to unencrypted removable USB drive",
-		},
-		{
-			"event_id":           "DLP-EXFIL-004",
-			"timestamp":          now - 30,
-			"_time":              now - 30,
-			"user":               "klee@corp.internal",
-			"host":               "corp-win-sec-01",
-			"file_name":          "executive_salary_records.pdf",
-			"file_hash":          "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
-			"bytes_out":          3201400,
-			"channel":            "web_converter",
-			"destination_domain": "convert-pdf-online-free.biz",
-			"action":             "alert",
-			"policy_name":        "HR_CONFIDENTIAL_CONVERTER",
-			"severity":           "high",
-			"description":        "HR compensation file submitted to untrusted external PDF conversion service",
-		},
-	}
 }
