@@ -2,6 +2,32 @@
 
 이 문서는 **Logccino** 프로젝트의 주요 릴리즈 변경 이력을 기록합니다.
 
+## [v1.1.0] - 2026-12-02
+
+### 주요 기능 (Features)
+
+- **6단계 FSD급 정밀 실행 조치 권고 파이프라인 및 SSE HUD (`internal/triage/advisor`, `prompts/action_advisor_v2.md`, `prompts/action_critic_v1.md`, `prompts/action_arbiter_v1.md`)**
+  - 컨텍스트 융합(`context_fusion.go`), 도구 기반 검증(`tools.go`), 다중 에이전트 숙의·비평·중재(`deliberation.go`) 및 가드레일 검증(`verifier.go`) 구현
+  - 근거 기반 인시던트 실행 조치 추천 및 추천 사유 설명 UI, 실시간 SSE 진행 상황 HUD 제공
+- **근본 원인·공격 경로 추적(RCA) 전문 에이전트 및 실타래 UI (`internal/triage/rootcause`, `prompts/rootcause_v1.md`)**
+  - Splunk 도구 호출 역추적, 환각 방지 체인 검증 및 기존 탐지 인시던트 개별·일괄 RCA 분석 기능 추가
+- **스킬·MCP 서버·동적 서브에이전트 관리 및 오케스트레이션 (`internal/skills`, `internal/mcp`, `internal/agent`)**
+  - HTTP/SSE 및 stdio MCP 서버 연동, 도구 탐색/호출, 인증 비밀값 마스킹(`AuthMasked`)
+  - `/skills`, `/mcp`, `/agents` 웹 콘솔 및 LLM 분석 파이프라인(Assist, DLP, RuleMaker, Judge) 연동
+- **탐지 커버리지 시각화 개편 (`internal/coverage`, `internal/web`)**
+  - ATT&CK 스타일 히트맵 매트릭스 보드, 전체 커버율 현황·취약/공백 영역 분석 패널 및 벌집(Honeycomb) 시각화 도입
+- **100종 일일 정보유출(DLP) 합성 데이터 카탈로그 및 테스트 인덱스 적재 (`internal/datagen/exfil_catalog.go`, `cmd/loaddata`)**
+  - 100가지 정보유출 시나리오 유형 생성 및 테스트 인덱스 적재 파이프라인 추가
+- **운영 Flow 1~7 고도화 (`internal/auth`, `internal/dac/deployer`, `internal/dac/drift`, `cmd/server`)**
+  - 세션 쿠키·HTTP Basic 웹/API 인증(`login.html`), Splunk 계정 분리(`siem_agent_ro`/`dac_deployer`), CR 승인 및 배포 롤백, 드리프트 탐지·복구 통일, 레드팀 임시 규칙 TTL 자동 만료 처리
+
+### 개선 및 수정 (Fixes & Release Automation)
+
+- **RuleMaker 스키마 검증 및 오류 진단 개선 (`internal/rulemaker`, `internal/dac/validator`, `prompts/rulemaker_v1.md`)**
+  - 프롬프트 스키마 주입, nil 슬라이스 검증 및 복구 루프 오류 진단 메시지 강화
+- **릴리즈 자동화 파이프라인 추가 (`.github/workflows/release.yml`, `Makefile`)**
+  - `VERSION` 변경 시 자동 릴리즈 GitHub Actions 워크플로 및 로컬 GitHub Release 업로드용 `make release-publish` 타겟 추가
+
 ## [v1.0.0] - 2026-11-27
 
 ### 주요 기능 (Features)
